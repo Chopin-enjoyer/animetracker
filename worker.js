@@ -6,7 +6,7 @@ const SOON = 4000;
 const LATER = 15000; // For many changes in a row.
 const MOST_CHANGES = 20; // In a minute, which leaves room for the downloads.
 const CHANGES = new Set(['own', 'plus', 'restore', 'set', 'remove', 'plan', 'seen', 'add']);
-const LOADS = new Set(['load_season', 'load_week']);
+const LOADS = new Set(['load_season', 'load_week', 'load_makers', 'load_friend', 'load_friends']);
 const LOCAL = new Set(['dismiss', 'undismiss', 'flag', 'connect', 'disconnect', 'login']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const tell = m => postMessage(m);

@@ -124,17 +124,21 @@ const ICONS = {
   calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   discover: 'M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z',
   shelf: 'M4 20h16M6 20V6h4v14M10 8h4v12M15 8.5l3.5-1L21 19',
+  taste: 'M12 20C5 15 4 11.5 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 2.5-1 6-8 11z',
+  compare: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-4 2.5-6 6-6s6 2 6 6M15.5 4.3a3.5 3.5 0 0 1 0 6.4M17.5 14.5c2.3.7 3.5 2.6 3.5 5.5',
   rate: 'M12 4l2.5 5.2 5.7.8-4.1 4 1 5.7L12 17l-5.1 2.7 1-5.7-4.1-4 5.7-.8z',
   year: 'M5 20V11M10 20V4M15 20v-7M20 20V8',
   more: 'M5 7h14M5 12h14M5 17h14',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
 };
-const PAGES = { home: ['Home', home], library: ['Library', library], shelf: ['Shelf', shelfPage], sequels: ['Sequels', sequels], seasonal: ['Seasonal', seasonal], calendar: ['Calendar', calendar], discover: ['Discover', discover], rate: ['Rate', rate], year: ['Your year', year], settings: ['Settings', settings], more: ['More', more] };
+const PAGES = { home: ['Home', home], library: ['Library', library], shelf: ['Shelf', shelfPage], sequels: ['Sequels', sequels], seasonal: ['Seasonal', seasonal], calendar: ['Calendar', calendar], discover: ['Discover', discover], taste: ['Your taste', makers], compare: ['Compare', compare], rate: ['Rate', rate], year: ['Your year', year], settings: ['Settings', settings], more: ['More', more] };
 const BAR = ['home', 'library', 'sequels', 'calendar', 'more']; // What fits on a phone. The rest is under More.
 const view = {
   library: { manga: false, status: 1, sort: 0, search: '' },
   sequels: { manga: false, later: false, grouped: false, short: false, open: new Set() },
   shelf: { open: new Set() },
+  taste: { manga: false },
+  compare: { manga: false, name: localStorage.getItem('friend') || '' },
   rate: { manga: false, skipped: new Set(), last: null, done: 0 },
   year: { manga: false, year: null },
   seasonal: { step: 0, sort: 0 },
@@ -704,6 +708,130 @@ discover.load = async now => {
   if (!now.connected) return null;
   const [d, stats] = await Promise.all([ask('picks', view.discover), ask('stats', { manga: view.discover.manga })]);
   return { ...d, stats };
+};
+
+// --- who makes what you like ---
+
+const elsewhere = url => () => window.open(url, '_blank', 'noopener');
+const face = (url, kind = '') => /^https:\/\/s4\.anilist\.co\//.test(url || '') && !/default\.(jpg|png)$/.test(url)
+  ? h('img', { class: `face ${kind}`, src: url, alt: '', loading: 'lazy', decoding: 'async' }) : null;
+let gathering = ''; // 'busy', or what went wrong.
+/** Has the engine look up who made what, one request at a time. */
+async function gather(manga) {
+  if (gathering) return;
+  gathering = 'busy';
+  try {
+    for (let steps = 0; steps < 60 && (await ask('load_makers', { manga })).more; steps++) if (page === 'taste') await refresh();
+    gathering = '';
+  } catch (e) {
+    gathering = e.message;
+    setTimeout(() => { gathering = ''; }, 60000);
+  }
+  refresh();
+}
+const WORKS = 4;
+function maker(p, group, manga) {
+  const works = p.works;
+  const label = works.length ? (manga ? 'Not read yet' : 'Not seen yet') : p.looked ? `You know ${group.key === 'studio' ? 'its' : 'their'} best-known work` : 'Looking for more…';
+  return h('article', { class: 'box maker' },
+    h('div', { class: 'mini' }, face(p.image, 'tall') || cover(p.best[0]), h('div', null, titled(p.name, elsewhere(p.site), 1),
+      line(1, 'small', `★ ${p.average} on average`), line(1, 'soft small', `${p.titles} titles from ${p.series} series`))),
+    line(2, 'soft small', `You liked ${p.best.map(b => `${b.title} (${b.score})`).join(', ')}`),
+    line(1, 'small label', label),
+    h('div', { class: 'works' }, Array.from({ length: WORKS }, (_, i) => works[i]).map(w => w ? h('div', null,
+      h('button', { type: 'button', class: 'open', 'aria-label': w.title, onclick: () => visit(w) }, cover(w)),
+      line(2, 'small', w.title),
+      w.listed ? button('Planned', null, 'small', { disabled: true }) : button('Plan', () => plan(w), 'small', { 'aria-label': `Plan to ${manga ? 'read' : 'watch'} ${w.title}` })) : h('div'))));
+}
+function makers(d) {
+  const v = view.taste;
+  if (!info.connected) return connect();
+  const groups = d.groups.filter(g => g.people.length);
+  const what = v.manga ? 'manga' : 'anime';
+  return [
+    h('div', { class: 'head' }, h('div', null, h('h1', null, 'Your taste'), h('p', { class: 'soft small' }, `Who is behind the ${what} you rate highest, and what else they made.`))),
+    h('div', { class: 'bar' }, kinds(v)),
+    d.error ? h('div', { class: 'box' }, h('p', null, d.error), button('Try again', () => { gathering = ''; refresh(); }))
+      : d.left ? h('p', { class: 'soft bar', role: 'status' }, `Looking up who made what: ${d.rated - d.left} of ${d.rated} titles so far.`)
+      : !groups.length ? h('p', { class: 'soft bar' }, `Nobody stands out yet. It takes scores for at least two series by the same ${v.manga ? 'author' : 'studio, director or voice actor'}.`) : null,
+    groups.map(g => h('section', null, h('h2', null, g.name), h('div', { class: 'makers' }, g.people.map(p => maker(p, g, v.manga))))),
+    groups.length ? h('p', { class: 'soft small foot' }, `They are ranked by how far above your own average you score them, and in how many series. Those with nothing left for you come last. All seasons of a series count as one.${v.manga ? '' : ' Voice actors are the Japanese voices of main characters.'}`) : null,
+  ].flat();
+}
+makers.load = async now => {
+  if (!now.connected) return null;
+  const { manga } = view.taste;
+  const d = await ask('makers', { manga });
+  if (d.stale) gather(manga);
+  return { ...d, error: d.stale && gathering !== 'busy' ? gathering : '' };
+};
+
+// --- a friend ---
+
+function pickFriend(name) {
+  view.compare.name = name;
+  if (name) localStorage.setItem('friend', name);
+  else localStorage.removeItem('friend');
+  fromTop = true;
+  refresh();
+}
+function chooseFriend(d) {
+  const name = h('input', { id: 'friend', placeholder: 'Name on AniList', 'aria-label': 'Name on AniList', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', enterkeyhint: 'go' });
+  const people = (title, list) => list.length ? h('section', null, h('h2', null, title), h('div', { class: 'friends' },
+    list.map(f => h('button', { type: 'button', title: f.name, onclick: () => pickFriend(f.name) }, face(f.avatar) || h('span', { class: 'face' }), h('span', { class: 'l1' }, f.name))))) : null;
+  return [
+    h('form', { class: 'box', onsubmit: e => { e.preventDefault(); if (name.value.trim()) pickFriend(name.value.trim()); } },
+      h('h2', null, 'Who do you want to compare with?'),
+      h('p', { class: 'soft' }, 'Their profile on AniList has to be public. Nobody is told that you looked.'),
+      h('div', { class: 'bar' }, name, h('button', { type: 'submit', class: 'primary' }, 'Compare'))),
+    people('Compared before', d.recent), people('People you follow', d.following),
+  ];
+}
+const SECTIONS = {
+  together: (n, m) => [`${m ? 'Read' : 'Watch'} together`, 'Out now, new to both, and planned by at least one of you.'],
+  theirs: (n, m) => [`Loved by ${n}, new to you`, 'Their highest scores first.'],
+  loved: () => ['You both loved', 'Above the average of each of you.'],
+  apart: () => ['Where you disagree', 'The biggest differences first.'],
+  mine: (n, m) => [`Loved by you, new to ${n}`, 'Something to recommend.'],
+};
+const alike = n => n >= 80 ? 'You have nearly the same taste.' : n >= 65 ? 'Your tastes are close.' : n >= 50 ? 'You agree on some things.' : 'You like different things.';
+function compare(d) {
+  const v = view.compare;
+  if (!info.connected) return connect();
+  const f = d.friend;
+  const intro = (title, text) => h('div', { class: 'head' }, h('div', null, h('h1', null, title), h('p', { class: 'soft small' }, text)), v.name ? button('Someone else', () => pickFriend('')) : null);
+  if (!v.name) return [intro('Compare', 'How well your taste matches a friend\'s, and what you could watch together.'), chooseFriend(d.friends)].flat();
+  if (!f.at) return [intro('Compare', `You and ${v.name}`), f.error ? h('div', { class: 'box' }, h('p', null, f.error), h('div', { class: 'actions' }, button('Try again', again), button('Someone else', () => pickFriend(''), 'quiet')))
+    : h('p', { class: 'soft', role: 'status' }, `Getting the list of ${v.name} from AniList…`)];
+  const tile = (name, value) => h('div', null, h('dt', null, name), h('dd', null, value));
+  const what = v.manga ? 'manga' : 'anime';
+  const meter = h('i');
+  meter.style.width = `${f.match ?? 0}%`;
+  const scoresOf = t => dots(t.you && `You ${t.you}`, t.them && `Them ${t.them}`);
+  return [
+    intro(`You and ${f.name}`, 'Compared by your scores on AniList.'),
+    h('div', { class: 'bar' }, kinds(v)),
+    h('div', { class: 'box versus' },
+      h('div', { class: 'mini' }, face(f.avatar) || h('span', { class: 'face' }), h('div', null,
+        h('h2', null, f.match == null ? 'No match yet' : `${f.match}% match`),
+        h('p', { class: 'soft small' }, f.match == null ? `It takes ${f.enough} ${what} you both rated. You have ${f.rated}.` : `${alike(f.match)} Based on ${f.rated} ${what} you both rated; 50% is what strangers have.`))),
+      h('div', { class: 'progress' }, meter),
+      h('dl', { class: 'tiles facts' }, tile('finished by both', f.shared), tile('finished by you', f.you.finished), tile(`finished by them`, f.them.finished), tile('average, you and them', `${f.you.average} and ${f.them.average}`))),
+    f.them.titles ? f.sections.filter(s => s.titles.length).map(s => {
+      const [title, text] = SECTIONS[s.key](f.name, v.manga);
+      const all = v.open === s.key;
+      return h('section', null, h('div', { class: 'title-row' }, h('div', null, h('h2', null, title), h('p', { class: 'soft small' }, text)),
+        button(all ? 'Show fewer' : 'Show all', () => { v.open = all ? '' : s.key; refresh(); }, 'quiet more', { 'aria-expanded': String(all), 'aria-label': `${all ? 'Show fewer' : 'Show all'}: ${title}` })),
+      h('div', { class: all ? 'posters' : 'posters shelf' }, s.titles.map(t => poster(t, [line(1, 'small', s.key === 'together' ? t.note : scoresOf(t)), line(1, 'soft small', t.meta)],
+        t.listed ? null : h('div', { class: 'corner' }, button('Plan', () => plan(t), null, { 'aria-label': `Plan to ${v.manga ? 'read' : 'watch'} ${t.title}` }))))));
+    }) : h('p', { class: 'soft' }, `${f.name} has no ${what} on their list.`),
+  ].flat();
+}
+compare.load = async now => {
+  if (!now.connected) return null;
+  const { name, manga } = view.compare;
+  if (!name) return { friends: await fetched('friends', {}) };
+  return { friend: await fetched('friend', { name, manga }) };
 };
 
 // --- quick rating ---
