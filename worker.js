@@ -3,12 +3,16 @@ import init, { start, call, reply, save } from './engine/engine.js';
 
 const PACE = 2100; // AniList allows 30 requests a minute.
 const SOON = 4000;
-const CHANGES = new Set(['plus', 'restore', 'set', 'remove', 'plan', 'seen', 'add']);
+const LATER = 15000; // For many changes in a row.
+const MOST_CHANGES = 20; // In a minute, which leaves room for the downloads.
+const CHANGES = new Set(['own', 'plus', 'restore', 'set', 'remove', 'plan', 'seen', 'add']);
 const LOADS = new Set(['load_season', 'load_week']);
 const LOCAL = new Set(['dismiss', 'undismiss', 'flag', 'connect', 'disconnect', 'login']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const tell = m => postMessage(m);
 
+let sent = []; // When the latest changes went out.
+let closed = 0; // Until when AniList takes no more.
 self.host = {
   today() {
     const d = new Date();
@@ -16,6 +20,13 @@ self.host = {
   },
   // Waits for the answer, so that a change is sent exactly once.
   send(url, token, body) {
+    const now = Date.now();
+    sent = sent.filter(t => now - t < 60000);
+    if (now < closed || sent.length >= MOST_CHANGES) {
+      closed = Math.max(closed, sent.length ? sent[0] + 61000 : 0);
+      return '429\n{}';
+    }
+    sent.push(now);
     try {
       const x = new XMLHttpRequest();
       x.open('POST', url, false);
@@ -24,6 +35,7 @@ self.host = {
       x.setRequestHeader('Accept', 'application/json');
       if (token) x.setRequestHeader('Authorization', `Bearer ${token}`);
       x.send(body);
+      if (x.status === 429) closed = now + 61000;
       return `${x.status}\n${x.responseText}`;
     } catch {
       return '';
@@ -151,11 +163,15 @@ function sync() {
     await store();
     tell({ syncing: false, changed: true });
     if (r.error) return r;
+    if (r.ok?.wait) {
+      soon(Math.max(SOON, closed - Date.now()));
+      return { error: 'AniList takes only so many changes a minute. The rest is sent in a moment.' };
+    }
     collect();
     return r;
   })().catch(crashed).finally(() => {
     syncing = null;
-    if (unsent) soon();
+    if (unsent) soon(Math.max(SOON, closed - Date.now()));
   });
 }
 
@@ -166,7 +182,7 @@ async function collect() {
   let steps = 0;
   try {
     for (;;) {
-      while (loading) await sleep(200);
+      while (loading || closed > Date.now()) await sleep(200);
       const r = await run('collect', {}, true);
       if (r.error || !r.ok?.more) break;
       steps++;
@@ -220,7 +236,8 @@ onmessage = async ({ data }) => {
     }
     if (!mine) return tell({ id, error: 'AnimeTracker is open in another tab.' });
     if (op === 'refresh') { // The page came to the front, or the connection is back.
-      if (Date.now() - lastSync > (args.force ? 0 : 5 * 60000)) sync();
+      if (args.force && syncing) syncing.then(r => { if (r?.error) sync(); }); // That one may have started without a connection.
+      else if (Date.now() - lastSync > (args.force ? 0 : 5 * 60000)) sync();
       return;
     }
     if (op === 'leave') { // The page is being hidden, and the browser may stop it.
@@ -234,7 +251,7 @@ onmessage = async ({ data }) => {
       await store();
       if (!r.error && CHANGES.has(op)) {
         unsent = true;
-        soon();
+        soon(args.later ? LATER : SOON);
       }
     }
     if (op === 'login' && !r.error) sync();
