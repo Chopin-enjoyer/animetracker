@@ -124,6 +124,7 @@ let syncing = false;
 let page = 'home';
 let ticket = 0;
 let shown = '';
+let fromTop = false; // The next drawing is of another page. Until it's there, the old one stays where it is.
 
 // How this browser likes to see things.
 const look = { covers: null, scale: 1, ...JSON.parse(localStorage.getItem('look') || '{}') };
@@ -147,7 +148,30 @@ function trim() {
     for (const e of past) e.hidden = true;
   }
 }
-new ResizeObserver(trim).observe(main);
+/** Cards beside each other get lines of the same height, so that what follows a long title lines up with its neighbours. */
+function level() {
+  const rows = [];
+  for (const g of document.querySelectorAll('.grid')) {
+    const cards = [...g.children].map(c => ({ c, lines: c.querySelectorAll('h3, h3 ~ p') }));
+    for (const { lines } of cards) for (const l of lines) l.style.minHeight = '';
+    let top = null;
+    for (const { c, lines } of cards) {
+      if (c.offsetTop !== top) {
+        top = c.offsetTop;
+        rows.push([]);
+      }
+      lines.forEach((l, i) => (rows.at(-1)[i] ??= []).push([l, l.getBoundingClientRect().height]));
+    }
+  }
+  for (const line of rows.flat()) {
+    if (line.length < 2) continue;
+    const most = Math.max(...line.map(x => x[1]));
+    for (const [l] of line) l.style.minHeight = `${most}px`;
+  }
+}
+const tidy = () => { trim(); level(); };
+new ResizeObserver(tidy).observe(main);
+document.fonts?.addEventListener('loadingdone', tidy);
 
 function icon(d) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -176,13 +200,14 @@ async function refresh() {
     if (mine !== ticket || !running) return;
     info = now;
     const key = JSON.stringify([page, page === 'discover' ? now.reasons : now, data, view[page], look, phone.matches, wide.matches]);
+    const top = fromTop ? 0 : scrollY;
+    fromTop = false;
     if (key === shown) return;
     shown = key;
     const typing = document.activeElement?.id === 'search' && $('search');
     const at = typing ? [typing.selectionStart, typing.selectionEnd] : null;
-    const top = scrollY;
     main.replaceChildren(...[PAGES[page][1](data)].flat().filter(Boolean));
-    trim();
+    tidy();
     if (at && $('search')) {
       $('search').focus({ preventScroll: true });
       $('search').setSelectionRange(...at);
@@ -198,9 +223,10 @@ function go() {
   page = PAGES[id] ? id : 'home';
   document.title = page === 'home' ? 'AnimeTracker' : `${PAGES[page][0]} – AnimeTracker`;
   drawNav();
-  scrollTo(0, 0);
-  if (running) refresh().then(() => scrollTo(0, 0));
+  fromTop = true;
+  refresh();
 }
+history.scrollRestoration = 'manual'; // Going back, the browser would scroll before the page is drawn.
 addEventListener('hashchange', () => { if (!stopped) go(); });
 
 /** A row of choices, one of them on. */
@@ -214,10 +240,12 @@ function item(r) {
       h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => detail(r.id) }, r.title)),
       h('p', { class: 'small' }, dots(r.amount, r.score && `score ${r.score}`)),
       h('p', { class: 'soft small' }, dots(page === 'library' && r.meta, r.note)),
-      r.length ? progress(r) : null),
+      progress(r)),
     r.more ? button('+1', () => plus(r), null, { 'aria-label': `One more of ${r.title}` }) : null);
 }
+/** Without a known length the bar stays away, but keeps its place. */
 function progress(r) {
+  if (!r.length) return h('div', { class: 'progress none' });
   const bar = h('i');
   bar.style.width = `${Math.min(100, 100 * r.at / r.length)}%`;
   return h('div', { class: 'progress' }, bar);
@@ -235,14 +263,14 @@ function poster(r, below, action) {
     h('h3', null, r.title), below);
 }
 const mine = r => poster(r, [
-  r.length ? progress(r) : null,
+  progress(r),
   h('p', { class: 'soft small' }, dots(r.amount, r.score && `score ${r.score}`)),
-  r.note ? h('p', { class: 'small' }, r.note) : null,
+  h('p', { class: 'small' }, r.note),
 ], r.more ? button('+1', () => plus(r), 'plus', { 'aria-label': `One more of ${r.title}` }) : null);
 const shelf = (title, more, items) => items.length ? h('section', null,
   h('div', { class: 'title-row' }, h('h2', null, title), more), h('div', { class: 'posters shelf' }, items)) : null;
 const nextUp = (list, title = 'Sequels you haven\'t watched') => shelf(title, h('a', { class: 'button quiet', href: '#sequels' }, 'Show all'),
-  list.slice(0, 16).map(q => poster(q, h('p', { class: 'soft small' }, q.note))));
+  list.slice(0, 16).map(q => poster(q, [h('p', { class: 'soft small' }, q.note), h('p'), h('p')])));
 
 // --- the list in numbers ---
 
@@ -260,12 +288,21 @@ function numbers(s, manga, title) {
     s.scored ? scores(s) : null,
     s.most.length ? bars(manga ? 'Genres you read most, in titles' : 'Genres you watch most, in titles', s.most.slice(0, 6).map(g => [g.name, g.count])) : null);
 }
+// From a low score to a high one. The numbers beside the bars say the same, so nothing depends on telling colors apart.
+const SCORE = ['#e5484d', '#ea5a3f', '#ee6f33', '#ee8a2a', '#e8a427', '#d3b62f', '#a9bb3f', '#74ba55', '#3fb573', '#1faf92'];
+// A genre has the same color in every chart, wherever it ranks.
+const GENRE = {
+  'Action': '#e76624', 'Fantasy': '#9887ef', 'Comedy': '#d28e05', 'Adventure': '#00a888', 'Drama': '#338ced', 'Supernatural': '#e24d8b',
+  'Romance': '#eb6263', 'Sci-Fi': '#0aac23', 'Slice of Life': '#9cc65a', 'Mystery': '#6f7fe0', 'Psychological': '#c76be0', 'Horror': '#c23b3b',
+  'Thriller': '#a9825a', 'Sports': '#36b5d8', 'Mecha': '#8296b0', 'Music': '#f090c0', 'Mahou Shoujo': '#d9a0f0', 'Ecchi': '#f2a08a',
+};
 function scores(s) {
   const top = Math.max(...s.scores);
   return h('figure', null, h('figcaption', null, `Your scores, ${s.mean}% on average`),
     h('div', { class: 'columns' }, s.scores.map((n, i) => {
       const bar = h('i');
       bar.style.height = `${80 * n / top}%`;
+      bar.style.background = SCORE[i];
       return h('div', { title: `${n} scored ${i * 10 + 1} to ${i * 10 + 10}%` }, h('span', { class: 'plot' }, n || '', n ? bar : null), i + 1);
     })));
 }
@@ -274,6 +311,7 @@ function bars(title, list, sign = '') {
   return h('figure', null, h('figcaption', null, title), h('div', { class: 'bars' }, list.flatMap(([name, n]) => {
     const bar = h('i');
     bar.style.width = `${100 * n / top}%`;
+    bar.style.background = GENRE[name] || '';
     return [h('span', null, name), h('div', null, bar), h('b', null, `${sign}${n}`)];
   })));
 }
@@ -383,7 +421,7 @@ function library(d) {
       h('div', null,
         d.rows.length ? h('div', { class: covers() ? 'posters' : 'grid' }, d.rows.map(covers() ? mine : item)) : h('p', { class: 'soft' }, v.search ? 'Nothing on this list matches.' : 'Nothing here.'),
         // Short lists leave room for what could come next.
-        d.planned ? shelf('Waiting in Planning', button('Show all', () => set('status', 2), 'quiet'), d.planned.map(mine)) : null,
+        d.planned ? shelf('Waiting in Planning', button('Show all', () => { fromTop = true; set('status', 2); }, 'quiet'), d.planned.map(mine)) : null,
         d.next ? nextUp(d.next, v.manga ? 'Sequels you haven\'t read' : undefined) : null),
       h('aside', { 'aria-label': 'Your list in numbers' }, numbers(d.stats, v.manga, v.manga ? 'Your manga in numbers' : 'Your anime in numbers'))),
   ];

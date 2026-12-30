@@ -65,8 +65,8 @@ section > h2, .title-row { margin-bottom: 0.75rem; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 21.25rem), 1fr)); gap: 0.75rem; }
 .wide { grid-template-columns: repeat(auto-fill, minmax(min(100%, 25rem), 1fr)); }
-.item { background: var(--card); border-radius: 0.75rem; padding: 0.75rem; display: flex; gap: 0.875rem; align-items: center; content-visibility: auto; contain-intrinsic-size: auto 6.25rem; }
-.item.tall { align-items: flex-start; align-content: flex-start; flex-wrap: wrap; contain-intrinsic-size: auto 12.5rem; }
+.item { background: var(--card); border-radius: 0.75rem; padding: 0.75rem; display: flex; gap: 0.875rem; align-items: center; }
+.item.tall { align-items: flex-start; align-content: space-between; flex-wrap: wrap; }
 .item .body { flex: 1 1 0; display: grid; gap: 0.25rem; }
 .item h3 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .open { all: unset; cursor: pointer; }
@@ -81,6 +81,7 @@ section > h2, .title-row { margin-bottom: 0.75rem; }
 .item .actions > :not(.quiet) { padding-inline: .75rem; }
 .title-row .button, .stepper span { white-space: nowrap; flex: none; }
 .progress { height: 0.25rem; border-radius: 2px; background: var(--raised); overflow: hidden; margin-top: 0.25rem; }
+.progress.none { background: none; }
 .progress i { display: block; height: 100%; background: var(--accent); }
 .actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
 .about { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; cursor: pointer; }
@@ -103,16 +104,19 @@ aside .box .button, aside .box button, .boxes .box > button { justify-self: star
   aside { grid-template-columns: minmax(0, 1fr); position: sticky; top: 1.75rem; max-height: calc(100dvh - 3.5rem); overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--raised) transparent; }
 }
 
-.posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 10.5rem), 1fr)); gap: 1.25rem 1rem; }
-.poster { display: grid; gap: .25rem; align-content: start; position: relative; content-visibility: auto; contain-intrinsic-size: auto 21rem; }
+.posters { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(46%, 10.5rem), 1fr)); gap: 0 1rem; }
+/* The five lines of a cover card (picture, title, bar, amount, note) are lines of the whole row. */
+.poster { display: grid; grid-row: span 5; grid-template-rows: subgrid; align-content: start; position: relative; padding-bottom: 1.25rem; }
+.poster > * { margin-bottom: .25rem; }
+.poster > p:empty { margin: 0; }
 .poster .cover { width: 100%; border-radius: .625rem; }
-.poster .art { position: relative; margin-bottom: .25rem; }
+.poster .art { position: relative; margin-bottom: .5rem; }
 .poster .art .open { position: absolute; inset: 0; border-radius: .625rem; }
 .poster .art .open:hover { box-shadow: inset 0 0 0 2px var(--text); }
 .poster .plus { position: absolute; right: .5rem; bottom: .5rem; background: var(--accent); color: var(--on-accent); font-weight: 600; min-width: 3rem; padding: .25rem .625rem; }
 .poster .plus:hover { background: #ff7a50; }
 .poster h3 { font-size: .9375rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.poster .progress { margin-top: .125rem; }
+.poster .progress { margin-block: .125rem .375rem; }
 
 .hero { margin: 0; position: relative; overflow: hidden; border-radius: 1rem; background: var(--card); isolation: isolate; display: flex; gap: 1.75rem; padding: 1.75rem; align-items: center; }
 .hero .back { position: absolute; inset: -3rem; width: calc(100% + 6rem); height: calc(100% + 6rem); object-fit: cover; filter: blur(2rem) brightness(.38) saturate(1.2); z-index: -1; }
@@ -123,7 +127,7 @@ aside .box .button, aside .box button, .boxes .box > button { justify-self: star
 .hero .progress { max-width: 28rem; background: rgb(255 255 255 / .2); }
 
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .875rem; margin: 0; }
-.tiles div { display: grid; }
+.tiles div { display: grid; align-content: start; }
 .tiles dt { order: 2; color: var(--soft); font-size: .875rem; }
 .tiles dd { margin: 0; font-size: 1.375rem; font-weight: 600; line-height: 1.3; white-space: nowrap; }
 figure { margin: 0; display: grid; gap: .5rem; }
