@@ -135,7 +135,7 @@ const PAGES = { home: ['Home', home], library: ['Library', library], shelf: ['Sh
 const BAR = ['home', 'library', 'sequels', 'calendar', 'more']; // What fits on a phone. The rest is under More.
 const view = {
   library: { manga: false, status: 1, sort: 0, search: '' },
-  sequels: { manga: false, later: false, grouped: false, short: false, open: new Set() },
+  sequels: { manga: false, later: false, grouped: false, reading: false, short: false, open: new Set() },
   shelf: { open: new Set() },
   taste: { manga: false },
   compare: { manga: false, name: localStorage.getItem('friend') || '' },
@@ -602,7 +602,7 @@ async function dismiss(m) {
   if (await change('dismiss', { id: m.id })) toast(`${m.title} won't be suggested again`, 'Undo', () => change('undismiss', { id: m.id }));
 }
 
-const howSequels = v => tabs('Show as', ['Titles', 'Series'], v.grouped ? 1 : 0, i => { v.grouped = i === 1; refresh(); });
+const howSequels = v => tabs('Show as', v.manga ? ['Titles', 'Series'] : ['Titles', 'Series', 'Read on'], v.reading && !v.manga ? 2 : v.grouped ? 1 : 0, i => { v.reading = i === 2; v.grouped = i === 1; refresh(); });
 /** `3 h 20 min`, or days from two days up. */
 const span = m => m < 60 ? `${m} min` : m < 60 * 48 ? dots(`${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`) : days(m);
 const PARTS = 4;
@@ -648,6 +648,7 @@ function bySeries(d) {
 function sequels(d) {
   const v = view.sequels;
   if (!info.connected) return connect();
+  if (v.reading && !v.manga) return readOn(d, v);
   if (v.grouped) return [
     h('div', { class: 'head' }, h('div', null, h('h1', null, 'Sequels'), h('p', { class: 'soft small' }, `Every series you've started and not finished, in the order to ${v.manga ? 'read' : 'watch'} it.`))),
     h('div', { class: 'bar' }, kinds(v), howSequels(v)),
@@ -673,7 +674,41 @@ function sequels(d) {
         d.later.length ? d.later.map(later) : h('p', { class: 'soft' }, 'No sequels announced to what you\'ve finished.'))) : main,
   ].flat().filter(Boolean);
 }
-sequels.load = async () => ({ ...await ask(view.sequels.grouped ? 'series' : 'sequels', { manga: view.sequels.manga }), open: [...view.sequels.open] });
+function readOn(d, v) {
+  return [
+    h('div', { class: 'head' }, h('div', null, h('h1', null, 'Sequels'), h('p', { class: 'soft small' }, 'Manga and novels behind the anime you\'ve finished, for more of the story. Your best rated anime first.'))),
+    h('div', { class: 'bar' }, kinds(v), howSequels(v)),
+    d.error ? h('div', { class: 'box' }, h('p', null, d.error), button('Try again', () => { gathering = ''; refresh(); }))
+      : d.left ? h('p', { class: 'soft bar', role: 'status' }, `Still looking up ${d.left} titles on AniList.`) : null,
+    d.titles.length ? h('h2', null, 'Read on after the anime', count(d.titles.length)) : d.left ? null : h('p', { class: 'soft bar' }, 'Nothing to read on. You know the books behind everything you\'ve finished, or the anime tells all of it.'),
+    h('div', { class: 'grid wide' }, d.titles.map(t => h('article', { class: 'item tall' }, cover(t),
+      h('div', { class: 'body' },
+        titled(t.title, () => visit(t)),
+        line(1, 'small', `After ${t.anime}`),
+        line(1, 'small', dots(`You saw ${t.seen}`, t.score && `★ ${t.score}`)),
+        line(1, 'good', t.length || 'Length unknown'),
+        line(1, 'soft small', t.meta)),
+      h('div', { class: 'actions' },
+        t.listed ? button('Planned', null, null, { disabled: true }) : button('Plan', () => plan(t), null, { 'aria-label': `Plan to read ${t.title}` }),
+        t.owned ? h('a', { class: 'button quiet', href: '#shelf' }, 'On your shelf') : button('Own it', () => ownFirst(t), 'quiet', { 'aria-label': `Put ${t.title} on the shelf` }),
+        link('AniList', site(t)),
+        t.listed ? null : button('Not interested', () => dismiss(t), 'quiet'))))),
+    d.titles.length ? h('p', { class: 'soft small foot' }, 'AniList doesn\'t say at which volume an anime stops. Finished manga that are short enough to fit in the episodes you saw are left out.') : null,
+  ];
+}
+async function ownFirst(m) {
+  const r = await change('own', { id: m.id, volumes: [1], on: true });
+  if (r) toast(`${m.title}: volume 1 is on your shelf`, 'Undo', () => r.before ? change('restore', { before: r.before }) : change('remove', { id: m.id }));
+}
+sequels.load = async now => {
+  const v = view.sequels;
+  if (!v.reading || v.manga) return listed();
+  if (!now.connected) return { out: [], later: [], titles: [] };
+  const d = await ask('reading');
+  if (d.stale) gather('load_reading', {}, () => page === 'sequels');
+  return { ...d, error: d.stale && gathering !== 'busy' ? gathering : '' };
+};
+const listed = async () => ({ ...await ask(view.sequels.grouped ? 'series' : 'sequels', { manga: view.sequels.manga }), open: [...view.sequels.open] });
 
 function discover(d) {
   const v = view.discover;
@@ -683,7 +718,7 @@ function discover(d) {
       button(info.reasons ? 'Hide reasons' : 'Show reasons', () => change('flag', { key: 'reasons', on: !info.reasons }), 'quiet')),
     h('div', { class: 'bar' }, kinds(v), tabs('Mode', ['Safe picks', 'Hidden gems', 'Mix'], v.mode, i => { v.mode = i; refresh(); })),
     d.note ? h('p', { class: 'soft bar' }, d.note) : null,
-    h('div', { class: 'split' }, h('div', null, d.picks.length ? h('h2', null, 'Recommended for you', count(d.picks.length)) : null, h('div', { class: 'grid wide' }, d.picks.map(p => h('article', { class: 'item tall' }, cover(p),
+    h('div', { class: 'split' }, h('div', null, d.gems ? shelf('Hidden gems', button('Show all', () => { fromTop = true; v.mode = 1; refresh(); }, 'quiet'), d.gems.map(gem)) : null, d.picks.length ? h('h2', null, 'Recommended for you', count(d.picks.length)) : null, h('div', { class: 'grid wide' }, d.picks.map(p => h('article', { class: 'item tall' }, cover(p),
       h('div', { class: 'body' },
         titled(p.title),
         h('p', { class: 'good' }, `${p.fit}% match`),
@@ -697,6 +732,12 @@ function discover(d) {
     h('aside', { 'aria-label': 'Your taste' }, taste(d.stats, v.manga))),
   ];
 }
+/** Few people know it, and it fits. */
+const gem = p => poster({ ...p, listed: false }, [
+  line(1, 'good', `${p.fit}% match`),
+  line(1, 'small', dots(p.rating && `${p.rating}% on AniList`)),
+  line(1, 'soft small', `On ${p.users.toLocaleString('en')} lists`),
+], h('div', { class: 'corner' }, button('Plan', () => plan(p), null, { 'aria-label': `Plan to ${p.manga ? 'read' : 'watch'} ${p.title}` })));
 function taste(s, manga) {
   if (!s.most.length) return null;
   const liked = s.best.map(g => [g.name, g.score - s.mean]).filter(g => g[1] > 0);
@@ -706,8 +747,11 @@ function taste(s, manga) {
 }
 discover.load = async now => {
   if (!now.connected) return null;
-  const [d, stats] = await Promise.all([ask('picks', view.discover), ask('stats', { manga: view.discover.manga })]);
-  return { ...d, stats };
+  const { manga, mode } = view.discover;
+  const [d, stats, rare] = await Promise.all([ask('picks', view.discover), ask('stats', { manga }), mode === 1 ? null : ask('picks', { manga, mode: 1 })]);
+  const gems = rare && rare.picks.slice(0, 16);
+  // What the row shows needn't be below it again.
+  return { ...d, stats, gems, picks: gems ? d.picks.filter(p => !gems.some(g => g.id === p.id)) : d.picks };
 };
 
 // --- who makes what you like ---
@@ -716,12 +760,12 @@ const elsewhere = url => () => window.open(url, '_blank', 'noopener');
 const face = (url, kind = '') => /^https:\/\/s4\.anilist\.co\//.test(url || '') && !/default\.(jpg|png)$/.test(url)
   ? h('img', { class: `face ${kind}`, src: url, alt: '', loading: 'lazy', decoding: 'async' }) : null;
 let gathering = ''; // 'busy', or what went wrong.
-/** Has the engine look up who made what, one request at a time. */
-async function gather(manga) {
+/** Has the engine look things up, one request at a time, and draws the page again after each. */
+async function gather(op, args, still) {
   if (gathering) return;
   gathering = 'busy';
   try {
-    for (let steps = 0; steps < 60 && (await ask('load_makers', { manga })).more; steps++) if (page === 'taste') await refresh();
+    for (let steps = 0; steps < 60 && (await ask(op, args)).more; steps++) if (still()) await refresh();
     gathering = '';
   } catch (e) {
     gathering = e.message;
@@ -762,7 +806,7 @@ makers.load = async now => {
   if (!now.connected) return null;
   const { manga } = view.taste;
   const d = await ask('makers', { manga });
-  if (d.stale) gather(manga);
+  if (d.stale) gather('load_makers', { manga }, () => page === 'taste');
   return { ...d, error: d.stale && gathering !== 'busy' ? gathering : '' };
 };
 
@@ -1248,12 +1292,7 @@ function add(shelf) {
       box.close();
       toast(`${m.title}: added to Planning`, 'Open', () => detail(m.id));
     };
-    const own = async () => {
-      const r = await change('own', { id: m.id, volumes: [1], on: true });
-      if (!r) return;
-      box.close();
-      toast(`${m.title}: volume 1 is on your shelf`, 'Undo', () => r.before ? change('restore', { before: r.before }) : change('remove', { id: m.id }));
-    };
+    const own = async () => { box.close(); await ownFirst(m); };
     const kind = m.manga ? 'Manga' : 'Anime';
     return h('article', { class: 'item' }, cover(m), h('div', { class: 'body' }, titled(m.title),
       line(1, 'soft small', m.other), line(1, 'soft small', dots(m.meta.startsWith(kind) ? '' : kind, m.meta))),
