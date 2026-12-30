@@ -270,7 +270,7 @@ async function plus(r) {
 /** The same title as a cover. */
 function poster(r, below, action) {
   return h('article', { class: 'poster' },
-    h('div', { class: 'art' }, cover(r), h('button', { type: 'button', class: 'open', 'aria-label': r.title, onclick: () => r.listed === false ? window.open(site(r), '_blank', 'noopener') : detail(r.id) }), action),
+    h('div', { class: 'art' }, cover(r), h('button', { type: 'button', class: 'open', 'aria-label': r.title, onclick: () => r.listed === false ? window.open(site(r), '_blank', 'noopener') : detail(r.id) }), ...[action].flat().filter(Boolean)),
     h('h3', null, r.title), below);
 }
 const mine = r => poster(r, [
@@ -452,7 +452,12 @@ const inSeason = m => poster(m, [
   h('p', { class: 'small' }, m.meta),
   h('p', { class: 'soft small' }, m.genres),
   h('p', { class: 'small' }, airs(m)),
-], m.listed ? h('span', { class: 'badge' }, m.status) : button('Plan', () => plan(m), 'corner', { 'aria-label': `Plan to watch ${m.title}` }));
+], [
+  m.listed ? h('span', { class: 'badge' }, m.status) : null,
+  h('div', { class: 'corner' },
+    m.listed ? null : button('Plan', () => plan(m), null, { 'aria-label': `Plan to watch ${m.title}` }),
+    m.finishable ? button('Completed', () => seen(m), null, { 'aria-label': `Mark ${m.title} as completed` }) : null),
+]);
 
 function seasonal(d) {
   const v = view.seasonal;
