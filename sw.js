@@ -1,5 +1,5 @@
 // Lets the app open without a connection. `web/build.sh` fills in the version and the file list.
-const CACHE = 'app-0b48cf288c7e';
+const CACHE = 'app-9844ef9b4e84';
 const FILES = ['./', './app.js', './config.js', './engine/engine.js', './engine/engine_bg.wasm', './icon-192.png', './icon-512.png', './icon-maskable.png', './icon.svg', './index.html', './manifest.webmanifest', './style.css', './worker.js'];
 const COVERS = 'covers';
 const MOST_COVERS = 800;

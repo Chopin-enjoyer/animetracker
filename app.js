@@ -29,6 +29,10 @@ const plusButton = r => {
   b.style.background = r.color; // Goes with the cover, and the engine keeps it light enough for the dark text.
   return b;
 };
+/** A text that always takes `n` lines, however short or long it is, so that all cards are alike. The rest shows on hover. */
+const line = (n, kind, text) => h('p', { class: `l${n} ${kind}`, title: text || null }, text);
+const titled = (text, open, n = 2, tag = 'h3') => h(tag, { class: `l${n}`, title: text }, open ? h('button', { type: 'button', class: 'open', onclick: open }, text) : text);
+const starred = r => dots(r.amount, r.score && `★ ${r.score}`);
 const dots = (...parts) => parts.filter(Boolean).join('  ·  ');
 
 // --- the engine ---
@@ -129,7 +133,8 @@ const PAGES = { home: ['Home', home], library: ['Library', library], shelf: ['Sh
 const BAR = ['home', 'library', 'sequels', 'calendar', 'more']; // What fits on a phone. The rest is under More.
 const view = {
   library: { manga: false, status: 1, sort: 0, search: '' },
-  sequels: { manga: false, later: false, grouped: false, short: false },
+  sequels: { manga: false, later: false, grouped: false, short: false, open: new Set() },
+  shelf: { open: new Set() },
   rate: { manga: false, skipped: new Set(), last: null, done: 0 },
   year: { manga: false, year: null },
   seasonal: { step: 0, sort: 0 },
@@ -166,30 +171,7 @@ function trim() {
     for (const e of past) e.hidden = true;
   }
 }
-/** Cards beside each other get lines of the same height, so that what follows a long title lines up with its neighbours. */
-function level() {
-  const rows = [];
-  for (const g of document.querySelectorAll('.grid')) {
-    const cards = [...g.children].map(c => ({ c, lines: c.querySelectorAll('h3, h3 ~ p') }));
-    for (const { lines } of cards) for (const l of lines) l.style.minHeight = '';
-    let top = null;
-    for (const { c, lines } of cards) {
-      if (c.offsetTop !== top) {
-        top = c.offsetTop;
-        rows.push([]);
-      }
-      lines.forEach((l, i) => (rows.at(-1)[i] ??= []).push([l, l.getBoundingClientRect().height]));
-    }
-  }
-  for (const line of rows.flat()) {
-    if (line.length < 2) continue;
-    const most = Math.max(...line.map(x => x[1]));
-    for (const [l] of line) l.style.minHeight = `${most}px`;
-  }
-}
-const tidy = () => { trim(); level(); };
-new ResizeObserver(tidy).observe(main);
-document.fonts?.addEventListener('loadingdone', tidy);
+new ResizeObserver(trim).observe(main);
 
 function icon(d) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -228,7 +210,7 @@ async function refresh() {
     const typing = document.activeElement?.id === 'search' && $('search');
     const at = typing ? [typing.selectionStart, typing.selectionEnd] : null;
     main.replaceChildren(...[PAGES[page][1](data)].flat().filter(Boolean));
-    tidy();
+    trim();
     if (at && $('search')) {
       $('search').focus({ preventScroll: true });
       $('search').setSelectionRange(...at);
@@ -258,9 +240,9 @@ const kinds = v => tabs('Kind', ['Anime', 'Manga'], v.manga ? 1 : 0, i => { v.ma
 function item(r) {
   return h('article', { class: 'item' }, cover(r),
     h('div', { class: 'body' },
-      h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => detail(r.id) }, r.title)),
-      h('p', { class: 'small' }, dots(r.amount, r.score && `score ${r.score}`)),
-      h('p', { class: 'soft small' }, dots(page === 'library' && r.meta, r.note)),
+      titled(r.title, () => detail(r.id)),
+      line(1, 'small', starred(r)),
+      line(1, 'soft small', dots(page === 'library' && r.meta, r.note)),
       progress(r)),
     r.more ? plusButton(r) : null);
 }
@@ -281,17 +263,17 @@ async function plus(r) {
 function poster(r, below, action) {
   return h('article', { class: 'poster' },
     h('div', { class: 'art' }, cover(r), h('button', { type: 'button', class: 'open', 'aria-label': r.title, onclick: () => r.listed === false ? window.open(site(r), '_blank', 'noopener') : detail(r.id) }), ...[action].flat().filter(Boolean)),
-    h('h3', null, r.title), below);
+    titled(r.title), below);
 }
 const mine = r => poster(r, [
   progress(r),
-  h('p', { class: 'soft small' }, dots(r.amount, r.score && `score ${r.score}`)),
-  h('p', { class: 'small' }, r.note),
+  line(1, 'soft small', starred(r)),
+  line(1, 'small', r.note),
 ], r.more ? plusButton(r) : null);
 const shelf = (title, more, items) => items.length ? h('section', null,
   h('div', { class: 'title-row' }, h('h2', null, title), more), h('div', { class: 'posters shelf' }, items)) : null;
 const nextUp = (list, title = 'Sequels you haven\'t watched') => shelf(title, h('a', { class: 'button quiet', href: '#sequels' }, 'Show all'),
-  list.slice(0, 16).map(q => poster(q, [h('p', { class: 'soft small' }, q.note), h('p'), h('p')])));
+  list.slice(0, 16).map(q => poster(q, line(2, 'soft small', q.note))));
 
 // --- the list in numbers ---
 
@@ -352,8 +334,8 @@ async function pickAgain() {
 function lucky(d) {
   return h('div', { class: 'box' }, h('h2', null, 'Can\'t decide?'),
     h('div', { class: 'lucky' }, cover(d), h('div', { class: 'body' },
-      h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => detail(d.id) }, d.title)),
-      h('p', { class: 'soft small' }, d.meta),
+      titled(d.title, () => detail(d.id)),
+      line(2, 'soft small', d.meta),
       h('p', { class: 'soft small clamp' }, d.about))),
     h('div', { class: 'actions' },
       button('Start watching', async () => { if (await change('set', { id: d.id, field: 'status', value: 0 })) toast(`${d.title}: now watching`, 'Undo', () => change('set', { id: d.id, field: 'status', value: 1 })); }),
@@ -393,7 +375,7 @@ function home(d) {
         soonest(d.week),
         d.lucky ? lucky(d.lucky) : null,
         d.picks.length ? h('div', { class: 'box' }, h('h2', null, 'Picked for you'),
-          d.picks.map(p => h('div', { class: 'mini' }, cover(p), h('div', null, h('h3', null, p.title), h('p', { class: 'good' }, `${p.fit}% match`)))),
+          d.picks.map(p => h('div', { class: 'mini' }, cover(p), h('div', null, titled(p.title, null, 1), h('p', { class: 'good' }, `${p.fit}% match`)))),
           h('a', { class: 'button', href: '#discover' }, 'See why')) : null,
         numbers(d.stats, false, 'Your anime in numbers'))),
   ];
@@ -443,9 +425,9 @@ function soonest(d) {
   const next = d.episodes.slice(d.aired, d.aired + 5);
   return next.length ? h('div', { class: 'box' }, h('h2', null, 'Airing soon'),
     next.map(e => h('div', { class: 'mini' }, cover(e), h('div', null,
-      h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => visit(e) }, e.title)),
-      h('p', { class: 'small' }, `${dayName(e.at)}, ${clock(e.at)}`),
-      h('p', { class: 'soft small' }, `Episode ${e.episode}${e.last ? ', the last one' : ''}`)))),
+      titled(e.title, () => visit(e), 1),
+      line(1, 'small', `${dayName(e.at)}, ${clock(e.at)}`),
+      line(1, 'soft small', `Episode ${e.episode}${e.last ? ' (last)' : ''}`)))),
     h('a', { class: 'button', href: '#calendar' }, 'Open calendar')) : null;
 }
 
@@ -462,9 +444,9 @@ function airs(m) {
   return m.next === 1 ? `Starts ${when}` : `Episode ${m.next}: ${when}`;
 }
 const inSeason = m => poster(m, [
-  h('p', { class: 'small' }, m.meta),
-  h('p', { class: 'soft small' }, m.genres),
-  h('p', { class: 'small' }, airs(m)),
+  line(1, 'small', m.meta),
+  line(1, 'soft small', m.genres),
+  line(1, 'small', airs(m)),
 ], [
   m.listed ? h('span', { class: 'badge' }, m.status) : null,
   h('div', { class: 'corner' },
@@ -507,9 +489,9 @@ function calendar(d) {
   // Below each other, the days that are over come last.
   const over = wide.matches || v.step ? [] : days.filter(d => d.to <= midnight(0));
   const slot = e => h('article', { class: e.at * 1000 <= Date.now() ? 'slot past' : 'slot' }, h('time', { datetime: new Date(e.at * 1000).toISOString() }, clock(e.at)), cover(e),
-    h('div', null, h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => visit(e) }, e.title)),
-      h('p', { class: 'soft small' }, `Episode ${e.episode}${e.last ? ', the last one' : ''}`),
-      e.seen ? h('p', { class: 'good' }, 'Watched') : v.all && e.listed ? h('p', { class: 'mark' }, 'On your list') : null));
+    h('div', null, titled(e.title, () => visit(e)),
+      line(1, 'soft small', `Episode ${e.episode}${e.last ? ' (last)' : ''}`),
+      e.seen ? line(1, 'good', 'Watched') : line(1, 'mark', v.all && e.listed ? 'On your list' : '')));
   return [
     h('div', { class: 'head' }, h('div', null, h('h1', null, 'Calendar'), h('p', { class: 'soft small' }, 'When new episodes air, in your own time. Streaming sites can be later.'))),
     h('div', { class: 'bar' }, tabs('Show', ['Your list', 'All anime'], v.all ? 1 : 0, i => { v.all = i === 1; refresh(); }),
@@ -593,14 +575,15 @@ function sequel(q) {
   const m = q.manga;
   return h('article', { class: 'item tall' }, cover(q),
     h('div', { class: 'body' },
-      h('h3', null, q.listed ? h('button', { type: 'button', class: 'open', onclick: () => detail(q.id) }, q.title) : q.title),
-      h('p', { class: 'small' }, q.note),
-      h('p', { class: 'soft small' }, q.meta)),
+      titled(q.title, q.listed ? () => detail(q.id) : null),
+      line(2, 'small', q.note),
+      line(2, 'soft small', q.meta)),
     page === 'home' ? null : h('div', { class: 'actions' },
-        q.listed ? null : button(m ? 'Plan to read' : 'Plan to watch', () => plan(q)),
+        // Every button has its own place, also when a card goes without one.
+        q.listed ? button('Planned', null, null, { disabled: true }) : button('Plan', () => plan(q), null, { 'aria-label': `Plan to ${m ? 'read' : 'watch'} ${q.title}` }),
         q.later ? null : button(m ? 'I\'ve read it' : 'I\'ve seen it', () => seen(q), 'quiet'),
-        q.listed ? null : button('Not interested', () => dismiss(q), 'quiet'),
-        link('AniList', site(q))));
+        link('AniList', site(q)),
+        q.listed ? null : button('Not interested', () => dismiss(q), 'quiet')));
 }
 async function plan(m) {
   picked.at = 0;
@@ -618,20 +601,31 @@ async function dismiss(m) {
 const howSequels = v => tabs('Show as', ['Titles', 'Series'], v.grouped ? 1 : 0, i => { v.grouped = i === 1; refresh(); });
 /** `3 h 20 min`, or days from two days up. */
 const span = m => m < 60 ? `${m} min` : m < 60 * 48 ? dots(`${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`) : days(m);
+const PARTS = 4;
 const MARKS = { done: '✓', dropped: '–', later: '…' };
 function bySeries(d) {
   const v = view.sequels;
   const list = d.series.filter(s => s.left);
   if (v.short) list.sort((a, b) => (v.manga ? a.units - b.units : a.minutes - b.minutes));
   const total = list.reduce((n, s) => n + s.minutes, 0);
-  const line = (s, i, n) => {
+  const part = (i, n) => {
     const left = ['new', 'planned', 'current'].includes(i.state);
-    const facts = dots(i.format, i.year, i.length > 1 && `${i.length} ${v.manga ? 'chapters' : 'episodes'}`, i.minutes && span(i.minutes),
-      { planned: 'planned', current: v.manga ? 'reading' : 'watching', later: 'not out yet', dropped: 'dropped' }[i.state]);
-    return h('li', { class: left ? null : 'over' }, h('span', { class: 'at' }, MARKS[i.state] || n + 1), h('div', null,
-      h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => visit(i) }, i.title)), h('p', { class: 'soft small' }, facts)),
-      i.state === 'new' ? button('Plan', () => plan(i), 'small', { 'aria-label': `Plan ${i.title}` }) : null,
-      left ? button(v.manga ? 'Read' : 'Seen', () => seen(i), 'small quiet', { 'aria-label': `${v.manga ? 'I\'ve read' : 'I\'ve seen'} ${i.title}` }) : null);
+    const facts = dots(i.length > 1 && `${i.length} ${v.manga ? 'ch' : 'ep'}`, i.minutes && span(i.minutes), i.format, i.year, i.state === 'later' && 'not out yet', i.state === 'dropped' && 'dropped');
+    const full = i.title;
+    return h('li', { class: left ? null : 'over' }, h('span', { class: 'at' }, MARKS[i.state] || n + 1),
+      h('div', null, h('h3', { class: 'l1', title: full }, h('button', { type: 'button', class: 'open', 'aria-label': full, onclick: () => visit(i) }, i.short)), line(1, 'soft small', facts)),
+      left ? [i.state === 'new' ? button('Plan', () => plan(i), 'small', { 'aria-label': `Plan ${full}` })
+        : button(i.state === 'current' ? 'Started' : 'Planned', null, 'small', { disabled: true }),
+      button(v.manga ? 'Read' : 'Seen', () => seen(i), 'small quiet', { 'aria-label': `${v.manga ? 'I\'ve read' : 'I\'ve seen'} ${full}` })] : null);
+  };
+  /** All cards show as many parts: those around the first one that is left. The others are behind a button. */
+  const parts = s => {
+    const key = s.items[0].id, open = v.open.has(key), long = s.items.length > PARTS;
+    const rows = long && !open ? PARTS - 1 : s.items.length;
+    const first = s.items.findIndex(i => ['new', 'planned', 'current'].includes(i.state));
+    const from = open ? 0 : Math.max(0, Math.min(first - 1, s.items.length - rows));
+    return [h('ol', null, s.items.map(part).slice(from, from + rows)),
+      long ? button(open ? 'Show fewer' : `Show all ${s.items.length} parts`, () => { open ? v.open.delete(key) : v.open.add(key); refresh(); }, 'small quiet all', { 'aria-expanded': String(open) }) : null];
   };
   return [
     h('div', { class: 'title-row' }, h('h2', null, 'Series to finish', count(list.length)),
@@ -639,15 +633,11 @@ function bySeries(d) {
         ['Best rated first', v.manga ? 'Fewest chapters first' : 'Shortest first'].map((n, i) => h('option', { selected: i === (v.short ? 1 : 0) }, n)))),
     list.length ? null : h('p', { class: 'soft' }, 'You\'re up to date: no series has anything left.'),
     total && !v.manga ? h('p', { class: 'soft bar' }, `Finishing all of them takes ${days(total)}.`) : null,
-    h('div', { class: 'series' }, list.map(s => {
-      const lines = s.items.map((i, n) => line(s, i, n));
-      const old = lines.filter((_, n) => s.items[n].state === 'done');
-      return h('article', { class: 'box' }, h('div', { class: 'mini' }, cover(s), h('div', null, h('h2', null, s.title),
-        h('p', { class: 'small' }, dots(`${s.left} left`, s.minutes ? `${span(s.minutes)}${s.unsure ? ' or more' : ''}` : s.units && `${s.units} chapters`)),
-        h('p', { class: 'soft small' }, `${s.done} of ${s.items.length} finished`))),
-      old.length > 3 ? h('details', null, h('summary', null, `${old.length} finished`), h('ol', null, old)) : null,
-      h('ol', null, old.length > 3 ? lines.filter(l => !old.includes(l)) : lines));
-    })),
+    h('div', { class: 'series' }, list.map(s => h('article', { class: 'box' },
+      h('div', { class: 'mini' }, cover(s), h('div', null, titled(s.title, null, 1, 'h2'),
+        line(1, 'small', dots(`${s.left} left`, s.minutes ? `${span(s.minutes)}${s.unsure ? ' or more' : ''}` : s.units && `${s.units} chapters`)),
+        line(1, 'soft small', `${s.done} of ${s.items.length} finished`))),
+      parts(s)))),
   ].filter(Boolean);
 }
 
@@ -679,7 +669,7 @@ function sequels(d) {
         d.later.length ? d.later.map(later) : h('p', { class: 'soft' }, 'No sequels announced to what you\'ve finished.'))) : main,
   ].flat().filter(Boolean);
 }
-sequels.load = () => ask(view.sequels.grouped ? 'series' : 'sequels', { manga: view.sequels.manga });
+sequels.load = async () => ({ ...await ask(view.sequels.grouped ? 'series' : 'sequels', { manga: view.sequels.manga }), open: [...view.sequels.open] });
 
 function discover(d) {
   const v = view.discover;
@@ -691,13 +681,13 @@ function discover(d) {
     d.note ? h('p', { class: 'soft bar' }, d.note) : null,
     h('div', { class: 'split' }, h('div', null, d.picks.length ? h('h2', null, 'Recommended for you', count(d.picks.length)) : null, h('div', { class: 'grid wide' }, d.picks.map(p => h('article', { class: 'item tall' }, cover(p),
       h('div', { class: 'body' },
-        h('h3', null, p.title),
+        titled(p.title),
         h('p', { class: 'good' }, `${p.fit}% match`),
-        h('p', { class: 'soft small' }, p.meta),
-        info.reasons ? h('ul', { class: 'reasons' }, p.reasons.map(r => h('li', null, r))) : null,
-        p.about ? h('p', { class: 'soft small about', onclick: e => e.currentTarget.classList.toggle('full') }, p.about) : null),
+        line(2, 'soft small', p.meta),
+        info.reasons ? h('ul', { class: 'reasons', title: p.reasons.join('\n') }, p.reasons.map(r => h('li', null, r))) : null,
+        h('p', { class: 'l3 soft small about', onclick: e => e.currentTarget.closest('article').classList.toggle('full') }, p.about)),
       h('div', { class: 'actions' },
-          button(p.manga ? 'Plan to read' : 'Plan to watch', () => plan(p)),
+          button('Plan', () => plan(p), null, { 'aria-label': `Plan to ${p.manga ? 'read' : 'watch'} ${p.title}` }),
           button('Not for me', () => dismiss(p), 'quiet'),
           link('AniList', site(p))))))),
     h('aside', { 'aria-label': 'Your taste' }, taste(d.stats, v.manga))),
@@ -814,15 +804,15 @@ function year(d) {
           h('div', { class: 'box' }, h('h2', null, 'In numbers'), h('dl', { class: 'tiles' },
             tile('finished', `${d.count} titles`), v.manga ? tile('chapters', d.units.toLocaleString('en')) : tile('of watching', span(d.minutes)),
             v.manga ? tile('volumes', d.volumes) : tile('episodes', d.units.toLocaleString('en')), tile('average score', d.mean ? `${d.mean}%` : '–')),
-            d.longest ? h('p', { class: 'soft small' }, `Longest: ${d.longest.title}, ${v.manga ? `${d.longest.length} chapters` : span(d.longest.minutes)}`) : null),
+            d.longest ? line(2, 'soft small', `Longest: ${d.longest.title}, ${v.manga ? `${d.longest.length} chapters` : span(d.longest.minutes)}`) : null),
           h('div', { class: 'box' }, h('h2', null, 'Through the year'), h('div', { class: 'columns twelve' }, d.months.map((n, i) => {
             const bar = h('i');
             bar.style.height = `${80 * n / top}%`;
             bar.style.background = '#338ced';
             return h('div', { title: `${n} in ${MONTHS[i]}` }, h('span', { class: 'plot' }, n || '', n ? bar : null), MONTHS[i][0]);
           })), d.genres.length ? bars('Top genres, in titles', d.genres.map(g => [g.name, g.count])) : null))),
-        h('section', null, h('h2', null, 'Everything you finished', count(d.count)), h('div', { class: 'posters' }, d.titles.map(t => poster(t, [
-          h('p', { class: 'soft small' }, dots(new Date(`${t.on}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), t.score && `score ${t.score}`)), h('p'), h('p')]))))),
+        h('section', null, h('h2', null, 'Everything you finished', count(d.count)), h('div', { class: 'posters' }, d.titles.map(t => poster(t, 
+          line(1, 'soft small', dots(new Date(`${t.on}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }), t.score && `★ ${t.score}`))))))),
       h('aside', { 'aria-label': 'Picture to share' }, sharePicture(d, what))),
   ];
 }
@@ -943,6 +933,7 @@ async function drawYear(canvas, d, what) {
 
 // --- the shelf ---
 
+const NUMBERS = 14;
 function shelfPage(d) {
   if (!info.connected) return connect();
   const have = d.series.filter(s => s.owned.length), maybe = d.series.filter(s => !s.owned.length);
@@ -952,12 +943,17 @@ function shelfPage(d) {
     // One more than there is, so that the next one can be put on the shelf.
     const all = Array.from({ length: Math.max(s.total, last, s.read) + (s.total ? 0 : 1) }, (_, i) => i + 1);
     const got = new Set(s.owned);
+    // Two rows of numbers on every card: the latest ones. The others are behind a button.
+    const open = view.shelf.open.has(s.id), long = all.length > NUMBERS;
+    const shown = long && !open ? all.slice(1 - NUMBERS) : all;
     return h('article', { class: 'box own' }, h('div', { class: 'mini' }, cover(s), h('div', null,
-      h('h2', null, h('button', { type: 'button', class: 'open', onclick: () => detail(s.id) }, s.title)),
-      h('p', { class: 'small' }, s.total ? `${got.size} of ${s.total} volumes` : `${got.size} ${got.size === 1 ? 'volume' : 'volumes'}`),
-      h('p', { class: s.missing ? 'mark' : 'good' }, s.missing ? `Missing ${s.missing_text}` : s.total ? 'Complete' : 'No gaps'),
-      h('p', { class: 'soft small' }, dots(s.running && 'still running', s.read && `read up to ${s.read}`)))),
-    h('div', { class: 'volumes', role: 'group', 'aria-label': `Volumes of ${s.title}` }, all.map(n => button(String(n), () => own(s, [n], !got.has(n)), n <= s.read ? 'read' : null,
+      titled(s.title, () => detail(s.id), 1, 'h2'),
+      line(1, 'small', s.total ? `${got.size} of ${s.total} volumes` : `${got.size} ${got.size === 1 ? 'volume' : 'volumes'}`),
+      line(1, s.missing ? 'mark' : 'good', s.missing ? `Missing ${s.missing_text}` : s.total ? 'Complete' : 'No gaps'),
+      line(1, 'soft small', dots(s.running && 'still running', s.read && `read up to ${s.read}`)))),
+    h('div', { class: 'volumes', role: 'group', 'aria-label': `Volumes of ${s.title}` },
+      long ? button(open ? 'Less' : 'All', () => { open ? view.shelf.open.delete(s.id) : view.shelf.open.add(s.id); refresh(); }, 'all', { 'aria-expanded': String(open), 'aria-label': `${open ? 'Fewer' : 'All'} volumes of ${s.title}` }) : null,
+      shown.map(n => button(String(n), () => own(s, [n], !got.has(n)), n <= s.read ? 'read' : null,
       { 'aria-pressed': String(got.has(n)), 'aria-label': `Volume ${n}`, title: dots(got.has(n) ? 'On your shelf' : 'Not on your shelf', n <= s.read && 'read') }))));
   };
   return [
@@ -966,13 +962,13 @@ function shelfPage(d) {
     have.length ? h('dl', { class: 'tiles facts' }, [['volumes', d.volumes], ['series', have.length], ['missing', d.missing], ['not read yet', d.unread]].map(([k, v]) => h('div', null, h('dt', null, k), h('dd', null, v.toLocaleString('en'))))) : null,
     have.length ? h('section', null, h('h2', null, 'On your shelf', count(have.length)), h('div', { class: 'series' }, have.map(card))) : null,
     maybe.length ? h('section', null, h('h2', null, 'Read by volume', count(maybe.length)), h('p', { class: 'soft bar' }, 'You\'ve read these by volume. Put them on the shelf if you own them.'),
-      h('div', { class: 'grid' }, maybe.map(s => h('article', { class: 'item' }, cover(s), h('div', { class: 'body' }, h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => detail(s.id) }, s.title)), h('p', { class: 'soft small' }, s.read === 1 ? 'Volume 1' : `Volumes 1 to ${s.read}`)),
+      h('div', { class: 'grid' }, maybe.map(s => h('article', { class: 'item' }, cover(s), h('div', { class: 'body' }, titled(s.title, () => detail(s.id)), line(1, 'soft small', s.read === 1 ? 'Volume 1' : `Volumes 1 to ${s.read}`)),
         button('I own these', async () => { const r = await own(s, Array.from({ length: s.read }, (_, i) => i + 1), true); if (r) toast(`${s.title}: on your shelf`, 'Undo', () => change('restore', { before: r.before })); }, null, { 'aria-label': `I own the volumes of ${s.title}` }))))) : null,
     !d.series.length ? h('p', { class: 'soft' }, 'Nothing here yet. Manga you read by volume shows up here, so that you can mark what you own.') : null,
     h('p', { class: 'soft small foot' }, 'AniList has no place for this, so it is kept as a line in the notes of each manga, such as “Owned volumes: 1-5, 7”. People who can see your list there can see that line. While a series runs, only gaps count as missing, because AniList doesn\'t say how many volumes are out.'),
   ];
 }
-shelfPage.load = now => now.connected ? ask('shelf') : null;
+shelfPage.load = async now => now.connected ? { ...await ask('shelf'), open: [...view.shelf.open] } : null;
 
 function more() {
   return [h('div', { class: 'head' }, h('h1', null, 'More')), h('nav', { class: 'list', 'aria-label': 'More pages' },
@@ -1131,8 +1127,8 @@ function add(shelf) {
       toast(`${m.title}: volume 1 is on your shelf`, 'Undo', () => r.before ? change('restore', { before: r.before }) : change('remove', { id: m.id }));
     };
     const kind = m.manga ? 'Manga' : 'Anime';
-    return h('article', { class: 'item' }, cover(m), h('div', { class: 'body' }, h('h3', null, m.title),
-      m.other ? h('p', { class: 'soft small' }, m.other) : null, h('p', { class: 'soft small' }, dots(m.meta.startsWith(kind) ? '' : kind, m.meta))),
+    return h('article', { class: 'item' }, cover(m), h('div', { class: 'body' }, titled(m.title),
+      line(1, 'soft small', m.other), line(1, 'soft small', dots(m.meta.startsWith(kind) ? '' : kind, m.meta))),
       shelf ? button('Put on shelf', own, 'primary', { 'aria-label': `Put ${m.title} on the shelf` }) : m.listed ? button('Open', () => { box.close(); setTimeout(() => detail(m.id)); }) : button('Add', put, 'primary', { 'aria-label': `Add ${m.title}` }));
   };
   const box = sheet(h('form', { class: 'sheet', onsubmit: search },
