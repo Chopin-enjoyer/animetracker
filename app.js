@@ -673,4 +673,14 @@ setInterval(refresh, 60000);
 
 drawNav();
 worker.postMessage({ op: 'open', args: {} });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  // The page opens from storage at once, and a newer version arrives behind it.
+  if (navigator.serviceWorker.controller) {
+    navigator.serviceWorker.addEventListener('controllerchange', function updated() {
+      // An Undo that is on screen goes first.
+      if ($('toast').hasChildNodes()) return setTimeout(updated, 1000);
+      toast('AnimeTracker has been updated.', 'Reload', () => location.reload());
+    });
+  }
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
+}
