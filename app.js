@@ -125,6 +125,30 @@ let page = 'home';
 let ticket = 0;
 let shown = '';
 
+// How this browser likes to see things.
+const look = { covers: null, scale: 1, ...JSON.parse(localStorage.getItem('look') || '{}') };
+const phone = matchMedia('(max-width: 760px)');
+const wide = matchMedia('(min-width: 1200px)');
+const covers = () => !phone.matches && look.covers !== false;
+function setLook(k, v) {
+  look[k] = v;
+  localStorage.setItem('look', JSON.stringify(look));
+  document.documentElement.style.setProperty('--scale', look.scale);
+  refresh();
+}
+document.documentElement.style.setProperty('--scale', look.scale);
+for (const q of [phone, wide]) q.addEventListener('change', () => refresh());
+/** A shelf shows one full row, however many fit. */
+function trim() {
+  for (const s of document.querySelectorAll('.shelf')) {
+    for (const e of s.children) e.hidden = false;
+    const first = s.firstElementChild?.offsetTop;
+    const past = [...s.children].filter(e => e.offsetTop > first);
+    for (const e of past) e.hidden = true;
+  }
+}
+new ResizeObserver(trim).observe(main);
+
 function icon(d) {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   s.setAttribute('viewBox', '0 0 24 24');
@@ -151,13 +175,14 @@ async function refresh() {
     const data = await PAGES[page][1].load?.(now);
     if (mine !== ticket || !running) return;
     info = now;
-    const key = JSON.stringify([page, page === 'discover' ? now.reasons : now, data, view[page]]);
+    const key = JSON.stringify([page, page === 'discover' ? now.reasons : now, data, view[page], look, phone.matches, wide.matches]);
     if (key === shown) return;
     shown = key;
     const typing = document.activeElement?.id === 'search' && $('search');
     const at = typing ? [typing.selectionStart, typing.selectionEnd] : null;
     const top = scrollY;
     main.replaceChildren(...[PAGES[page][1](data)].flat().filter(Boolean));
+    trim();
     if (at && $('search')) {
       $('search').focus({ preventScroll: true });
       $('search').setSelectionRange(...at);
@@ -202,21 +227,124 @@ async function plus(r) {
   if (done) toast(done.text, 'Undo', () => change('restore', { before: done.before }));
 }
 
-function home(next) {
+
+/** The same title as a cover. */
+function poster(r, below, action) {
+  return h('article', { class: 'poster' },
+    h('div', { class: 'art' }, cover(r), h('button', { type: 'button', class: 'open', 'aria-label': r.title, onclick: () => r.listed === false ? window.open(site(r), '_blank', 'noopener') : detail(r.id) }), action),
+    h('h3', null, r.title), below);
+}
+const mine = r => poster(r, [
+  r.length ? progress(r) : null,
+  h('p', { class: 'soft small' }, dots(r.amount, r.score && `score ${r.score}`)),
+  r.note ? h('p', { class: 'small' }, r.note) : null,
+], r.more ? button('+1', () => plus(r), 'plus', { 'aria-label': `One more of ${r.title}` }) : null);
+const shelf = (title, more, items) => items.length ? h('section', null,
+  h('div', { class: 'title-row' }, h('h2', null, title), more), h('div', { class: 'posters shelf' }, items)) : null;
+const nextUp = (list, title = 'Sequels you haven\'t watched') => shelf(title, h('a', { class: 'button quiet', href: '#sequels' }, 'Show all'),
+  list.slice(0, 16).map(q => poster(q, h('p', { class: 'soft small' }, q.note))));
+
+// --- the list in numbers ---
+
+const days = m => m < 60 * 48 ? `${Math.round(m / 60)} h` : `${(m / 1440).toLocaleString('en', { maximumFractionDigits: 1 })} days`;
+function numbers(s, manga, title) {
+  if (!s?.titles) return null;
+  const count = n => n.toLocaleString('en');
+  const tile = (name, value) => h('div', null, h('dt', null, name), h('dd', null, value));
+  return h('div', { class: 'box' }, h('h2', null, title),
+    h('dl', { class: 'tiles' },
+      tile('finished', `${count(s.finished)} titles`),
+      manga ? tile('chapters', count(s.units)) : tile('spent watching', days(s.minutes)),
+      tile('of them this year', count(s.this_year)),
+      manga ? tile('volumes', count(s.volumes)) : tile('to watch all of Planning', days(s.planned_minutes))),
+    s.scored ? scores(s) : null,
+    s.most.length ? bars(manga ? 'Genres you read most, in titles' : 'Genres you watch most, in titles', s.most.slice(0, 6).map(g => [g.name, g.count])) : null);
+}
+function scores(s) {
+  const top = Math.max(...s.scores);
+  return h('figure', null, h('figcaption', null, `Your scores, ${s.mean}% on average`),
+    h('div', { class: 'columns' }, s.scores.map((n, i) => {
+      const bar = h('i');
+      bar.style.height = `${80 * n / top}%`;
+      return h('div', { title: `${n} scored ${i * 10 + 1} to ${i * 10 + 10}%` }, h('span', { class: 'plot' }, n || '', n ? bar : null), i + 1);
+    })));
+}
+function bars(title, list, sign = '') {
+  const top = Math.max(...list.map(x => x[1]));
+  return h('figure', null, h('figcaption', null, title), h('div', { class: 'bars' }, list.flatMap(([name, n]) => {
+    const bar = h('i');
+    bar.style.width = `${100 * n / top}%`;
+    return [h('span', null, name), h('div', null, bar), h('b', null, `${sign}${n}`)];
+  })));
+}
+
+// --- home ---
+
+let turn = Math.floor(Math.random() * 1000); // Which planned title "Can't decide?" shows.
+let picked = { at: 0, list: [] }; // Working out recommendations takes a moment, so home keeps them a while.
+async function pickAgain() {
+  if (Date.now() - picked.at < 10 * 60000) return;
+  picked.at = Date.now();
+  const { picks } = await ask('picks', { manga: false, mode: 2 });
+  picked = { at: picks.length ? Date.now() : 0, list: picks.slice(0, 5) };
+  if (page === 'home') refresh();
+}
+
+function lucky(d) {
+  return h('div', { class: 'box' }, h('h2', null, 'Can\'t decide?'),
+    h('div', { class: 'lucky' }, cover(d), h('div', { class: 'body' },
+      h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => detail(d.id) }, d.title)),
+      h('p', { class: 'soft small' }, d.meta),
+      h('p', { class: 'soft small clamp' }, d.about))),
+    h('div', { class: 'actions' },
+      button('Start watching', async () => { if (await change('set', { id: d.id, field: 'status', value: 0 })) toast(`${d.title}: now watching`, 'Undo', () => change('set', { id: d.id, field: 'status', value: 1 })); }),
+      button('Another one', () => { turn++; refresh(); }, 'quiet')));
+}
+
+function hero(r, d) {
+  return h('section', { class: 'hero' }, /^https:/.test(r.cover) ? h('img', { class: 'back', src: r.cover, alt: '' }) : null, cover(r),
+    h('div', { class: 'body' },
+      h('p', { class: 'soft' }, 'Pick up where you left off'),
+      h('h2', null, h('button', { type: 'button', class: 'open', onclick: () => detail(r.id) }, r.title)),
+      h('p', { class: 'soft' }, dots(r.amount, r.note)),
+      r.length ? progress(r) : null,
+      d?.about ? h('p', { class: 'soft clamp' }, d.about) : null,
+      h('div', { class: 'actions' }, r.more ? button('+1', () => plus(r), 'primary', { 'aria-label': `One more of ${r.title}` }) : null, button('Details', () => detail(r.id)))));
+}
+
+function home(d) {
   if (!info.connected) return connect();
+  const list = info.current;
+  const big = !phone.matches && list.length;
   return [
     h('div', { class: 'head' },
       h('div', null, h('h1', null, 'Home'), h('p', { class: 'soft small', id: 'sync' }, syncing ? 'Syncing…' : info.sync)),
       button('Add a title', () => add(), 'primary')),
-    h('section', null, h('h2', null, 'Continue'),
-      info.current.length ? h('div', { class: 'grid' }, info.current.map(item))
-        : h('p', { class: 'soft' }, 'Nothing in progress. Add something you\'re watching or reading.')),
-    next?.length ? h('section', null,
-      h('div', { class: 'title-row' }, h('h2', null, 'Sequels you haven\'t watched'), h('a', { class: 'button quiet', href: '#sequels' }, 'Show all')),
-      h('div', { class: 'grid wide' }, next.map(sequel))) : null,
+    h('div', { class: 'split' },
+      h('div', null,
+        big ? hero(list[0], d.first) : null,
+        h('section', null, h('h2', null, 'Continue'),
+          !list.length ? h('p', { class: 'soft' }, 'Nothing in progress. Add something you\'re watching or reading.')
+            : big ? (list.length > 1 ? h('div', { class: 'posters' }, list.slice(1).map(mine)) : h('p', { class: 'soft' }, 'Nothing else in progress.'))
+              : h('div', { class: 'grid' }, list.map(item))),
+        nextUp(d.next)),
+      h('aside', { 'aria-label': 'Ideas and numbers' },
+        d.lucky ? lucky(d.lucky) : null,
+        d.picks.length ? h('div', { class: 'box' }, h('h2', null, 'Picked for you'),
+          d.picks.map(p => h('div', { class: 'mini' }, cover(p), h('div', null, h('h3', null, p.title), h('p', { class: 'good' }, `${p.fit}% match`)))),
+          h('a', { class: 'button', href: '#discover' }, 'See why')) : null,
+        numbers(d.stats, false, 'Your anime in numbers'))),
   ];
 }
-home.load = async now => now.connected ? (await ask('sequels', { manga: false })).out.slice(0, 4) : null;
+home.load = async now => {
+  if (!now.connected) return null;
+  const [sequels, planned, stats] = await Promise.all([ask('sequels', { manga: false }), ask('rows', { manga: false, status: 2, sort: 1 }), ask('stats', { manga: false })]);
+  const first = now.current[0] && !phone.matches ? await ask('detail', { id: now.current[0].id }) : null;
+  const chosen = planned.rows.filter(r => r.note !== 'not out yet');
+  const lucky = chosen.length ? await ask('detail', { id: chosen[turn % chosen.length].id }) : null;
+  setTimeout(() => pickAgain().catch(() => {}), 300);
+  return { next: sequels.out, stats, first, lucky, picks: picked.list };
+};
 
 function connect() {
   const here = location.origin + location.pathname;
@@ -248,12 +376,27 @@ function library(d) {
     h('div', { class: 'bar' }, kinds(v),
       h('input', { id: 'search', type: 'search', placeholder: 'Search your list', 'aria-label': 'Search your list', value: v.search, oninput: e => set('search', e.target.value) }),
       h('select', { 'aria-label': 'Sort by', onchange: e => set('sort', e.target.selectedIndex) },
-        ['Recently updated', 'Title', 'Score', 'Closest to done'].map((n, i) => h('option', { selected: i === v.sort }, n)))),
+        ['Recently updated', 'Title', 'Score', 'Closest to done'].map((n, i) => h('option', { selected: i === v.sort }, n))),
+      phone.matches ? null : tabs('Show as', ['Covers', 'List'], covers() ? 0 : 1, i => setLook('covers', i === 0))),
     h('div', { class: 'bar' }, tabs('Status', d.tabs.map(t => `${t.name}  ${t.count}`), v.status, i => set('status', i))),
-    d.rows.length ? h('div', { class: 'grid' }, d.rows.map(item)) : h('p', { class: 'soft' }, v.search ? 'Nothing on this list matches.' : 'Nothing here.'),
+    h('div', { class: 'split' },
+      h('div', null,
+        d.rows.length ? h('div', { class: covers() ? 'posters' : 'grid' }, d.rows.map(covers() ? mine : item)) : h('p', { class: 'soft' }, v.search ? 'Nothing on this list matches.' : 'Nothing here.'),
+        // Short lists leave room for what could come next.
+        d.planned ? shelf('Waiting in Planning', button('Show all', () => set('status', 2), 'quiet'), d.planned.map(mine)) : null,
+        d.next ? nextUp(d.next, v.manga ? 'Sequels you haven\'t read' : undefined) : null),
+      h('aside', { 'aria-label': 'Your list in numbers' }, numbers(d.stats, v.manga, v.manga ? 'Your manga in numbers' : 'Your anime in numbers'))),
   ];
 }
-library.load = () => ask('rows', view.library);
+library.load = async now => {
+  if (!now.connected) return null;
+  const v = view.library;
+  const [d, stats] = await Promise.all([ask('rows', v), ask('stats', { manga: v.manga })]);
+  const roomy = !phone.matches && !v.search && d.rows.length <= 24;
+  const planned = roomy && v.status !== 2 && v.status !== 0 ? (await ask('rows', { manga: v.manga, status: 2, sort: 0 })).rows.slice(0, 16) : null;
+  const next = roomy ? (await ask('sequels', { manga: v.manga })).out : null;
+  return { ...d, stats, planned, next };
+};
 
 function sequel(q) {
   const m = q.manga;
@@ -269,6 +412,7 @@ function sequel(q) {
         link('AniList', site(q))));
 }
 async function plan(m) {
+  picked.at = 0;
   if (await change('plan', { id: m.id })) toast(`${m.title}: added to Planning`, 'Undo', () => change('remove', { id: m.id }));
 }
 async function seen(q) {
@@ -276,22 +420,29 @@ async function seen(q) {
   if (r) toast(r.text, 'Undo', () => r.before ? change('restore', { before: r.before }) : change('remove', { id: q.id }));
 }
 async function dismiss(m) {
+  picked.at = 0;
   if (await change('dismiss', { id: m.id })) toast(`${m.title} won't be suggested again`, 'Undo', () => change('undismiss', { id: m.id }));
 }
 
 function sequels(d) {
   const v = view.sequels;
   if (!info.connected) return connect();
-  const list = v.later ? d.later : d.out;
+  const both = wide.matches; // Then what isn't out yet has a column of its own.
+  const list = v.later && !both ? d.later : d.out;
+  const later = q => sequel({ ...q, later: true });
   const note = d.looking ? 'Still looking up sequels on AniList, so this list may not be complete yet.'
-    : list.length ? '' : v.later ? 'No sequels announced to what you\'ve finished.' : 'You\'re up to date: there are no sequels left of what you\'ve finished.';
+    : list.length ? '' : v.later && !both ? 'No sequels announced to what you\'ve finished.' : 'You\'re up to date: there are no sequels left of what you\'ve finished.';
+  const main = [note ? h('p', { class: 'soft bar' }, note) : null,
+    h('div', { class: 'grid wide' }, list.map(q => v.later && !both ? later(q) : sequel(q)))];
   return [
     h('div', { class: 'head' }, h('div', null, h('h1', null, 'Sequels'),
       h('p', { class: 'soft small' }, `What comes after the ${v.manga ? 'manga' : 'anime'} you've finished, best rated by you first.`))),
-    h('div', { class: 'bar' }, kinds(v), tabs('Release', [`Out now  ${d.out.length}`, `Not out yet  ${d.later.length}`], v.later ? 1 : 0, i => { v.later = i === 1; refresh(); })),
-    note ? h('p', { class: 'soft bar' }, note) : null,
-    h('div', { class: 'grid wide' }, list.map(q => sequel({ ...q, later: v.later }))),
-  ];
+    h('div', { class: 'bar' }, kinds(v), both ? h('p', { class: 'soft' }, `${d.out.length} out now`)
+      : tabs('Release', [`Out now  ${d.out.length}`, `Not out yet  ${d.later.length}`], v.later ? 1 : 0, i => { v.later = i === 1; refresh(); })),
+    both ? h('div', { class: 'split' }, h('div', null, main),
+      h('aside', { 'aria-label': 'Not out yet' }, h('h2', null, `Not out yet  ${d.later.length}`),
+        d.later.length ? d.later.map(later) : h('p', { class: 'soft' }, 'No sequels announced to what you\'ve finished.'))) : main,
+  ].flat();
 }
 sequels.load = () => ask('sequels', { manga: view.sequels.manga });
 
@@ -303,7 +454,7 @@ function discover(d) {
       button(info.reasons ? 'Hide reasons' : 'Show reasons', () => change('flag', { key: 'reasons', on: !info.reasons }), 'quiet')),
     h('div', { class: 'bar' }, kinds(v), tabs('Mode', ['Safe picks', 'Hidden gems', 'Mix'], v.mode, i => { v.mode = i; refresh(); })),
     d.note ? h('p', { class: 'soft bar' }, d.note) : null,
-    h('div', { class: 'grid wide' }, d.picks.map(p => h('article', { class: 'item tall' }, cover(p),
+    h('div', { class: 'split' }, h('div', { class: 'grid wide' }, d.picks.map(p => h('article', { class: 'item tall' }, cover(p),
       h('div', { class: 'body' },
         h('h3', null, p.title),
         h('p', { class: 'good' }, `${p.fit}% match`),
@@ -314,16 +465,28 @@ function discover(d) {
           button(p.manga ? 'Plan to read' : 'Plan to watch', () => plan(p)),
           button('Not for me', () => dismiss(p), 'quiet'),
           link('AniList', site(p)))))),
+    h('aside', { 'aria-label': 'Your taste' }, taste(d.stats, v.manga))),
   ];
 }
-discover.load = now => now.connected ? ask('picks', view.discover) : null;
+function taste(s, manga) {
+  if (!s.most.length) return null;
+  const liked = s.best.map(g => [g.name, g.score - s.mean]).filter(g => g[1] > 0);
+  return h('div', { class: 'box' }, h('h2', null, manga ? 'Your taste in manga' : 'Your taste in anime'),
+    liked.length ? bars(`Points above your average of ${s.mean}%, by genre`, liked, '+') : null,
+    bars(manga ? 'Genres you read most, in titles' : 'Genres you watch most, in titles', s.most.map(g => [g.name, g.count])));
+}
+discover.load = async now => {
+  if (!now.connected) return null;
+  const [d, stats] = await Promise.all([ask('picks', view.discover), ask('stats', { manga: view.discover.manga })]);
+  return { ...d, stats };
+};
 
-function settings() {
+function settings(d) {
   const toggle = (key, text) => h('label', { class: 'check' },
     h('input', { type: 'checkbox', checked: info[key], onchange: e => change('flag', { key, on: e.target.checked }) }), text);
   return [
     h('div', { class: 'head' }, h('h1', null, 'Settings')),
-    h('div', { class: 'box' }, h('h2', null, 'AniList'),
+    h('div', { class: 'boxes' }, h('div', { class: 'box' }, h('h2', null, 'AniList'),
       info.connected ? [
         h('p', { class: 'soft' }, `Connected as ${info.user}. `, h('span', { id: 'sync' }, syncing ? 'Syncing…' : info.sync)),
         h('div', { class: 'actions' }, button('Sync now', async () => { if (await tryAsk('sync')) toast('Synced with AniList.'); }), button('Disconnect', disconnect, 'quiet')),
@@ -333,8 +496,17 @@ function settings() {
       toggle('adult', 'Include adult titles')),
     h('section', { class: 'box' }, h('h2', null, 'Automatic tracking'),
       h('p', { class: 'soft' }, 'A web page can\'t see what other apps and tabs play. The PC app, the Android app and the browser extension track for you, and what they add appears here after a sync.')),
+    h('section', { class: 'box' }, h('h2', null, 'Size'),
+      h('p', { class: 'soft' }, 'The app grows with the window. This makes text and covers smaller or larger on top of that.'),
+      tabs('Size', ['Smaller', 'Normal', 'Larger'], [.85, 1, 1.15].indexOf(look.scale), i => setLook('scale', [.85, 1, 1.15][i])))),
+    d ? h('section', null, h('h2', null, 'Your list so far'), h('div', { class: 'boxes' }, numbers(d.anime, false, 'Anime'), numbers(d.manga, true, 'Manga'))) : null,
   ];
 }
+settings.load = async now => {
+  if (!now.connected) return null;
+  const [anime, manga] = await Promise.all([ask('stats', { manga: false }), ask('stats', { manga: true })]);
+  return { anime, manga };
+};
 function disconnect() {
   confirmBox('Disconnect AniList?', 'Your list is removed from this browser. It stays on AniList.', 'Disconnect', () => change('disconnect'));
 }
