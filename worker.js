@@ -4,6 +4,7 @@ import init, { start, call, reply, save } from './engine/engine.js';
 const PACE = 2100; // AniList allows 30 requests a minute.
 const SOON = 4000;
 const CHANGES = new Set(['plus', 'restore', 'set', 'remove', 'plan', 'seen', 'add']);
+const LOADS = new Set(['load_season', 'load_week']);
 const LOCAL = new Set(['dismiss', 'undismiss', 'flag', 'connect', 'disconnect', 'login']);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const tell = m => postMessage(m);
@@ -130,6 +131,7 @@ async function download({ url, token, body }, patient) {
 
 let syncing = null;
 let collecting = false;
+let loading = 0; // Downloads someone is looking at. Collecting waits for those.
 let timer = 0;
 let lastSync = 0;
 let unsent = false;
@@ -164,6 +166,7 @@ async function collect() {
   let steps = 0;
   try {
     for (;;) {
+      while (loading) await sleep(200);
       const r = await run('collect', {}, true);
       if (r.error || !r.ok?.more) break;
       steps++;
@@ -225,8 +228,9 @@ onmessage = async ({ data }) => {
       return;
     }
     if (op === 'sync') return tell({ id, ...(await sync()) });
-    const r = await run(op, args);
-    if (CHANGES.has(op) || LOCAL.has(op)) {
+    loading += LOADS.has(op);
+    const r = await run(op, args, LOADS.has(op)).finally(() => { loading -= LOADS.has(op); });
+    if (CHANGES.has(op) || LOCAL.has(op) || LOADS.has(op)) {
       await store();
       if (!r.error && CHANGES.has(op)) {
         unsent = true;

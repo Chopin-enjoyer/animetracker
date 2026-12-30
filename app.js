@@ -22,6 +22,13 @@ const link = (text, href, kind = 'button quiet') => h('a', { href, target: '_bla
 const site = m => `https://anilist.co/${m.manga ? 'manga' : 'anime'}/${m.id}`;
 const cover = m => /^https:\/\/s4\.anilist\.co\//.test(m.cover || '')
   ? h('img', { class: 'cover', src: m.cover, alt: '', loading: 'lazy', decoding: 'async' }) : h('div', { class: 'cover' });
+/** How many, as a badge, so it can't be read as part of the name. */
+const count = n => [' ', h('span', { class: 'count' }, n.toLocaleString('en'))];
+const plusButton = r => {
+  const b = button('+1', () => plus(r), 'plus', { 'aria-label': `One more of ${r.title}` });
+  b.style.background = r.color; // Goes with the cover, and the engine keeps it light enough for the dark text.
+  return b;
+};
 const dots = (...parts) => parts.filter(Boolean).join('  ·  ');
 
 // --- the engine ---
@@ -109,13 +116,17 @@ const ICONS = {
   home: 'M4 11l8-7 8 7v9h-5v-6H9v6H4z',
   library: 'M5 4v16M10 4v16M15 4.5l4 15',
   sequels: 'M4 5l7 7-7 7zM13 5l7 7-7 7z',
+  seasonal: 'M12 21V11M12 11C12 6 8 4 4 4c0 5 3 7 8 7M12 14c0-4 3-6 8-6 0 4-3 6-8 6',
+  calendar: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4',
   discover: 'M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z',
   settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
 };
-const PAGES = { home: ['Home', home], library: ['Library', library], sequels: ['Sequels', sequels], discover: ['Discover', discover], settings: ['Settings', settings] };
+const PAGES = { home: ['Home', home], library: ['Library', library], sequels: ['Sequels', sequels], seasonal: ['Seasonal', seasonal], calendar: ['Calendar', calendar], discover: ['Discover', discover], settings: ['Settings', settings] };
 const view = {
   library: { manga: false, status: 1, sort: 0, search: '' },
   sequels: { manga: false, later: false },
+  seasonal: { step: 0, sort: 0 },
+  calendar: { step: 0, all: false },
   discover: { manga: false, mode: 2 },
 };
 let info = {}; // What the engine's "home" says: account, settings and what's in progress.
@@ -231,7 +242,7 @@ addEventListener('hashchange', () => { if (!stopped) go(); });
 
 /** A row of choices, one of them on. */
 const tabs = (label, names, on, pick) => h('div', { class: 'tabs', role: 'group', 'aria-label': label },
-  names.map((n, i) => button(n, () => pick(i), null, { 'aria-pressed': String(i === on) })));
+  names.map((n, i) => button(Array.isArray(n) ? [n[0], ...count(n[1])] : n, () => pick(i), null, { 'aria-pressed': String(i === on) })));
 const kinds = v => tabs('Kind', ['Anime', 'Manga'], v.manga ? 1 : 0, i => { v.manga = i === 1; refresh(); });
 
 function item(r) {
@@ -241,7 +252,7 @@ function item(r) {
       h('p', { class: 'small' }, dots(r.amount, r.score && `score ${r.score}`)),
       h('p', { class: 'soft small' }, dots(page === 'library' && r.meta, r.note)),
       progress(r)),
-    r.more ? button('+1', () => plus(r), null, { 'aria-label': `One more of ${r.title}` }) : null);
+    r.more ? plusButton(r) : null);
 }
 /** Without a known length the bar stays away, but keeps its place. */
 function progress(r) {
@@ -266,7 +277,7 @@ const mine = r => poster(r, [
   progress(r),
   h('p', { class: 'soft small' }, dots(r.amount, r.score && `score ${r.score}`)),
   h('p', { class: 'small' }, r.note),
-], r.more ? button('+1', () => plus(r), 'plus', { 'aria-label': `One more of ${r.title}` }) : null);
+], r.more ? plusButton(r) : null);
 const shelf = (title, more, items) => items.length ? h('section', null,
   h('div', { class: 'title-row' }, h('h2', null, title), more), h('div', { class: 'posters shelf' }, items)) : null;
 const nextUp = (list, title = 'Sequels you haven\'t watched') => shelf(title, h('a', { class: 'button quiet', href: '#sequels' }, 'Show all'),
@@ -347,7 +358,7 @@ function hero(r, d) {
       h('p', { class: 'soft' }, dots(r.amount, r.note)),
       r.length ? progress(r) : null,
       d?.about ? h('p', { class: 'soft clamp' }, d.about) : null,
-      h('div', { class: 'actions' }, r.more ? button('+1', () => plus(r), 'primary', { 'aria-label': `One more of ${r.title}` }) : null, button('Details', () => detail(r.id)))));
+      h('div', { class: 'actions' }, r.more ? plusButton(r) : null, button('Details', () => detail(r.id)))));
 }
 
 function home(d) {
@@ -367,6 +378,7 @@ function home(d) {
               : h('div', { class: 'grid' }, list.map(item))),
         nextUp(d.next)),
       h('aside', { 'aria-label': 'Ideas and numbers' },
+        soonest(d.week),
         d.lucky ? lucky(d.lucky) : null,
         d.picks.length ? h('div', { class: 'box' }, h('h2', null, 'Picked for you'),
           d.picks.map(p => h('div', { class: 'mini' }, cover(p), h('div', null, h('h3', null, p.title), h('p', { class: 'good' }, `${p.fit}% match`)))),
@@ -380,9 +392,133 @@ home.load = async now => {
   const first = now.current[0] && !phone.matches ? await ask('detail', { id: now.current[0].id }) : null;
   const chosen = planned.rows.filter(r => r.note !== 'not out yet');
   const lucky = chosen.length ? await ask('detail', { id: chosen[turn % chosen.length].id }) : null;
+  const week = await fetched('week', { from: midnight(0), to: midnight(7), mine: true });
   setTimeout(() => pickAgain().catch(() => {}), 300);
-  return { next: sequels.out, stats, first, lucky, picks: picked.list };
+  return { next: sequels.out, stats, first, lucky, week: { ...week, aired: aired(week) }, picks: picked.list };
 };
+
+// --- what airs when ---
+
+const downloads = new Map(); // By request: 'busy', or what went wrong.
+/** Reads something the engine keeps a copy of, and has it downloaded when there is none or it's old. */
+async function fetched(op, args) {
+  const key = op + JSON.stringify(args);
+  const d = await ask(op, args);
+  if ((!d.at || d.stale) && !downloads.has(key)) {
+    downloads.set(key, 'busy');
+    ask(`load_${op}`, args).then(() => downloads.delete(key), e => {
+      downloads.set(key, e.message);
+      setTimeout(() => downloads.delete(key), 60000);
+    }).then(refresh);
+  }
+  const state = downloads.get(key);
+  return { ...d, busy: !d.at && state === 'busy', error: !d.at && state !== 'busy' ? state : undefined };
+}
+const again = () => { downloads.clear(); refresh(); };
+const unread = (d, what) => d.error ? h('div', { class: 'box' }, h('p', null, d.error), button('Try again', again)) : h('p', { class: 'soft', role: 'status' }, what);
+
+const midnight = (days, from = new Date()) => new Date(from.getFullYear(), from.getMonth(), from.getDate() + days).getTime() / 1000;
+const clock = at => new Date(at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const dayName = (at, weekday = 'long') => at >= midnight(0) && at < midnight(1) ? 'Today' : at >= midnight(1) && at < midnight(2) ? 'Tomorrow'
+  : new Date(at * 1000).toLocaleDateString('en-GB', { weekday });
+const dayDate = at => new Date(at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+/** Changes when an episode airs, so that the page is drawn again. */
+const aired = d => d.episodes.filter(e => e.at * 1000 <= Date.now()).length;
+const visit = r => r.listed ? detail(r.id) : window.open(site(r), '_blank', 'noopener');
+
+function soonest(d) {
+  const next = d.episodes.slice(d.aired, d.aired + 5);
+  return next.length ? h('div', { class: 'box' }, h('h2', null, 'Airing soon'),
+    next.map(e => h('div', { class: 'mini' }, cover(e), h('div', null,
+      h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => visit(e) }, e.title)),
+      h('p', { class: 'small' }, `${dayName(e.at)}, ${clock(e.at)}`),
+      h('p', { class: 'soft small' }, `Episode ${e.episode}${e.last ? ', the last one' : ''}`)))),
+    h('a', { class: 'button', href: '#calendar' }, 'Open calendar')) : null;
+}
+
+const SEASONS = ['Winter', 'Spring', 'Summer', 'Fall'];
+/** AniList starts winter in January. */
+function seasonAt(step) {
+  const now = new Date();
+  const n = now.getFullYear() * 4 + Math.floor(now.getMonth() / 3) + step;
+  return { name: `${SEASONS[n % 4]} ${Math.floor(n / 4)}`, season: SEASONS[n % 4].toUpperCase(), year: Math.floor(n / 4) };
+}
+function airs(m) {
+  if (!m.next || m.next_at * 1000 < Date.now()) return '';
+  const when = m.next_at < midnight(7) ? `${dayName(m.next_at, 'short')}, ${clock(m.next_at)}` : dayDate(m.next_at);
+  return m.next === 1 ? `Starts ${when}` : `Episode ${m.next}: ${when}`;
+}
+const inSeason = m => poster(m, [
+  h('p', { class: 'small' }, m.meta),
+  h('p', { class: 'soft small' }, m.genres),
+  h('p', { class: 'small' }, airs(m)),
+], m.listed ? h('span', { class: 'badge' }, m.status) : button('Plan', () => plan(m), 'corner', { 'aria-label': `Plan to watch ${m.title}` }));
+
+function seasonal(d) {
+  const v = view.seasonal;
+  if (!info.connected) return connect();
+  const sorts = [(a, b) => b.popularity - a.popularity, (a, b) => b.rating - a.rating, (a, b) => a.title.localeCompare(b.title)];
+  const list = [...d.titles].sort(sorts[v.sort]);
+  const group = (name, of) => of.length ? h('section', null, h('h2', null, name, count(of.length)), h('div', { class: 'posters' }, of.map(inSeason))) : null;
+  const rest = list.filter(m => !m.listed);
+  return [
+    h('div', { class: 'head' }, h('div', null, h('h1', null, 'Seasonal'), h('p', { class: 'soft small' }, `Anime that start in ${seasonAt(v.step).name}.`))),
+    h('div', { class: 'bar' }, tabs('Season', [-1, 0, 1].map(n => seasonAt(n).name), v.step + 1, i => { v.step = i - 1; refresh(); }),
+      h('select', { 'aria-label': 'Sort by', onchange: e => { v.sort = e.target.selectedIndex; refresh(); } },
+        ['Most popular', 'Highest rated', 'Title'].map((n, i) => h('option', { selected: i === v.sort }, n)))),
+    !d.at ? unread(d, `Getting ${seasonAt(v.step).name} from AniList…`) : !list.length ? h('p', { class: 'soft' }, 'AniList has no anime for this season yet.') : null,
+    group('On your list', list.filter(m => m.listed)),
+    group('Series', rest.filter(m => m.series)),
+    group('Films and specials', rest.filter(m => !m.series)),
+  ];
+}
+seasonal.load = now => {
+  if (!now.connected) return null;
+  const { season, year } = seasonAt(view.seasonal.step);
+  return fetched('season', { season, year });
+};
+
+/** Monday of the week that is `step` weeks from now. */
+const monday = step => midnight(step * 7 - (new Date().getDay() + 6) % 7);
+function calendar(d) {
+  const v = view.calendar;
+  if (!info.connected) return connect();
+  const move = n => { v.step = n; refresh(); };
+  const start = new Date(monday(v.step) * 1000);
+  const days = [0, 1, 2, 3, 4, 5, 6].map(n => ({ from: midnight(n, start), to: midnight(n + 1, start) }));
+  // Below each other, the days that are over come last.
+  const over = wide.matches || v.step ? [] : days.filter(d => d.to <= midnight(0));
+  const slot = e => h('article', { class: e.at * 1000 <= Date.now() ? 'slot past' : 'slot' }, h('time', { datetime: new Date(e.at * 1000).toISOString() }, clock(e.at)), cover(e),
+    h('div', null, h('h3', null, h('button', { type: 'button', class: 'open', onclick: () => visit(e) }, e.title)),
+      h('p', { class: 'soft small' }, `Episode ${e.episode}${e.last ? ', the last one' : ''}`),
+      e.seen ? h('p', { class: 'good' }, 'Watched') : v.all && e.listed ? h('p', { class: 'mark' }, 'On your list') : null));
+  return [
+    h('div', { class: 'head' }, h('div', null, h('h1', null, 'Calendar'), h('p', { class: 'soft small' }, 'When new episodes air, in your own time. Streaming sites can be later.'))),
+    h('div', { class: 'bar' }, tabs('Show', ['Your list', 'All anime'], v.all ? 1 : 0, i => { v.all = i === 1; refresh(); }),
+      h('div', { class: 'week' },
+        button('‹', () => move(v.step - 1), null, { 'aria-label': 'Week before' }),
+        h('h2', null, `${dayDate(days[0].from)} – ${dayDate(days[6].from)}`),
+        button('›', () => move(v.step + 1), null, { 'aria-label': 'Week after' })),
+      v.step ? button('This week', () => move(0), 'quiet') : null),
+    !d.at ? unread(d, 'Getting the week from AniList…')
+      : !d.episodes.length ? h('p', { class: 'soft bar' }, v.all ? 'AniList knows of no episodes in this week.' : 'Nothing on your list airs in this week. “All anime” shows everything else.') : null,
+    d.at ? h('div', { class: 'days' }, [...days.filter(d => !over.includes(d)), ...over].map(({ from, to }) => {
+      const on = d.episodes.filter(e => e.at >= from && e.at < to);
+      const today = from === midnight(0);
+      return h('section', { class: dots('day', today && 'today', !on.length && 'empty').replaceAll('  ·  ', ' ') },
+        from === over[0]?.from ? h('p', { class: 'soft earlier' }, 'Earlier this week') : null,
+        h('h2', null, h('span', null, today ? 'Today' : new Date(from * 1000).toLocaleDateString('en-GB', { weekday: 'long' })), h('span', { class: 'date' }, dayDate(from))),
+        on.length ? on.map(slot) : h('p', { class: 'soft small' }, 'Nothing'));
+    })) : null,
+  ];
+}
+calendar.load = async now => {
+  if (!now.connected) return null;
+  const v = view.calendar;
+  const d = await fetched('week', { from: monday(v.step), to: monday(v.step + 1), mine: !v.all });
+  return { ...d, aired: aired(d), today: midnight(0) };
+};
+setInterval(() => { if (!document.hidden && (page === 'calendar' || page === 'home')) refresh(); }, 60000);
 
 function connect() {
   const here = location.origin + location.pathname;
@@ -416,7 +552,7 @@ function library(d) {
       h('select', { 'aria-label': 'Sort by', onchange: e => set('sort', e.target.selectedIndex) },
         ['Recently updated', 'Title', 'Score', 'Closest to done'].map((n, i) => h('option', { selected: i === v.sort }, n))),
       phone.matches ? null : tabs('Show as', ['Covers', 'List'], covers() ? 0 : 1, i => setLook('covers', i === 0))),
-    h('div', { class: 'bar' }, tabs('Status', d.tabs.map(t => `${t.name}  ${t.count}`), v.status, i => set('status', i))),
+    h('div', { class: 'bar' }, tabs('Status', d.tabs.map(t => [t.name, t.count]), v.status, i => set('status', i))),
     h('div', { class: 'split' },
       h('div', null,
         d.rows.length ? h('div', { class: covers() ? 'posters' : 'grid' }, d.rows.map(covers() ? mine : item)) : h('p', { class: 'soft' }, v.search ? 'Nothing on this list matches.' : 'Nothing here.'),
@@ -470,17 +606,19 @@ function sequels(d) {
   const later = q => sequel({ ...q, later: true });
   const note = d.looking ? 'Still looking up sequels on AniList, so this list may not be complete yet.'
     : list.length ? '' : v.later && !both ? 'No sequels announced to what you\'ve finished.' : 'You\'re up to date: there are no sequels left of what you\'ve finished.';
-  const main = [note ? h('p', { class: 'soft bar' }, note) : null,
+  const main = [
+    h('h2', null, v.later && !both ? 'Not out yet' : 'Out now', count(list.length)),
     h('div', { class: 'grid wide' }, list.map(q => v.later && !both ? later(q) : sequel(q)))];
   return [
     h('div', { class: 'head' }, h('div', null, h('h1', null, 'Sequels'),
       h('p', { class: 'soft small' }, `What comes after the ${v.manga ? 'manga' : 'anime'} you've finished, best rated by you first.`))),
-    h('div', { class: 'bar' }, kinds(v), both ? h('p', { class: 'soft' }, `${d.out.length} out now`)
-      : tabs('Release', [`Out now  ${d.out.length}`, `Not out yet  ${d.later.length}`], v.later ? 1 : 0, i => { v.later = i === 1; refresh(); })),
+    h('div', { class: 'bar' }, kinds(v), both ? null
+      : tabs('Release', [['Out now', d.out.length], ['Not out yet', d.later.length]], v.later ? 1 : 0, i => { v.later = i === 1; refresh(); })),
+    note ? h('p', { class: 'soft bar' }, note) : null,
     both ? h('div', { class: 'split' }, h('div', null, main),
-      h('aside', { 'aria-label': 'Not out yet' }, h('h2', null, `Not out yet  ${d.later.length}`),
+      h('aside', { 'aria-label': 'Not out yet' }, h('h2', null, 'Not out yet', count(d.later.length)),
         d.later.length ? d.later.map(later) : h('p', { class: 'soft' }, 'No sequels announced to what you\'ve finished.'))) : main,
-  ].flat();
+  ].flat().filter(Boolean);
 }
 sequels.load = () => ask('sequels', { manga: view.sequels.manga });
 
@@ -492,7 +630,7 @@ function discover(d) {
       button(info.reasons ? 'Hide reasons' : 'Show reasons', () => change('flag', { key: 'reasons', on: !info.reasons }), 'quiet')),
     h('div', { class: 'bar' }, kinds(v), tabs('Mode', ['Safe picks', 'Hidden gems', 'Mix'], v.mode, i => { v.mode = i; refresh(); })),
     d.note ? h('p', { class: 'soft bar' }, d.note) : null,
-    h('div', { class: 'split' }, h('div', { class: 'grid wide' }, d.picks.map(p => h('article', { class: 'item tall' }, cover(p),
+    h('div', { class: 'split' }, h('div', null, d.picks.length ? h('h2', null, 'Recommended for you', count(d.picks.length)) : null, h('div', { class: 'grid wide' }, d.picks.map(p => h('article', { class: 'item tall' }, cover(p),
       h('div', { class: 'body' },
         h('h3', null, p.title),
         h('p', { class: 'good' }, `${p.fit}% match`),
@@ -502,7 +640,7 @@ function discover(d) {
       h('div', { class: 'actions' },
           button(p.manga ? 'Plan to read' : 'Plan to watch', () => plan(p)),
           button('Not for me', () => dismiss(p), 'quiet'),
-          link('AniList', site(p)))))),
+          link('AniList', site(p))))))),
     h('aside', { 'aria-label': 'Your taste' }, taste(d.stats, v.manga))),
   ];
 }
